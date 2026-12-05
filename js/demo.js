@@ -80,7 +80,9 @@ function seed() {
     ['Jane Karimi','0724173306','w-ktr','Kitisuru Chief Camp'],['Narasy Kathuri','0710223084','w-ktr','Kitisuru Chief Camp'],['Lawrence Nguku','0790237332','w-ktr','Rianguu Primary'],['Sabastian Kithu','0768454033','w-mwk','St Joseph'],
     ['Noah Richard','0741108843','w-mwk','Kiametho'],['Samuel Nyaga','0757874644','w-mwk','Kaweru'],['Antony Mugambi','0791805699','w-mlm','Seven Forks'],['Wycliffe Magara','0729214733','w-mlm','Kabururi']];
   const CT = people.map(([full_name, ph, ward_id, polling_station], i) => ({ id: 'ct-' + i, full_name, phone: '+254' + ph.slice(1), ward_id, polling_station, consent_status: i === 6 ? 'opted_out' : 'unknown', opted_out_at: null, source: 'import', deleted_at: null, created_at: ago(3), updated_at: ago(3) }));
-  return { contacts: CT, sms_campaigns: [], sms_messages: [], profiles: P, system_settings: SET, organizational_units: U, admin_role_assignments: A, admin_invite_permissions: PERM, admin_invitations: [], individual_members: M, organizations: O, organization_representatives: R,
+  const GRP = [['citizens','Citizens'],['members','Members'],['council','Council'],['board','Board'],['women','Women'],['youth','Youth']].map(([key, name]) => ({ key, name, created_by: null, created_at: ago(5) }));
+  CT.forEach((c, i) => { c.groups = i % 3 === 0 ? ['women'] : i % 3 === 1 ? ['youth', 'members'] : ['citizens']; });
+  return { contact_groups: GRP, contacts: CT, sms_campaigns: [], sms_messages: [], profiles: P, system_settings: SET, organizational_units: U, admin_role_assignments: A, admin_invite_permissions: PERM, admin_invitations: [], individual_members: M, organizations: O, organization_representatives: R,
     membership_applications: APPS, documents: DOCS, membership_approvals: APPR, memberships: MS, notifications: NOTES, audit_logs: AUD };
 }
 
@@ -144,6 +146,7 @@ export function createDemoClient() {
     membership_applications: appVisible, membership_approvals: (r) => appVisible(appById(r.application_id)), memberships: (r) => appVisible(appById(r.application_id)),
     documents: (r) => r.uploaded_by === me || (r.application_id && appVisible(appById(r.application_id))),
     notifications: (r) => r.recipient_user_id === me, audit_logs: () => isNat(),
+    contact_groups: () => myAssign().length > 0,
     contacts: (r) => !r.deleted_at && myAssign().length > 0 && (r.ward_id ? canAccess(r.ward_id) : isNat()),
     sms_campaigns: (r) => r.created_by === me || isNat(), sms_messages: (r) => { const c = db.sms_campaigns.find((x) => x.id === r.campaign_id); return !!c && (c.created_by === me || isNat()); },
   };
@@ -303,27 +306,44 @@ export function createDemoClient() {
       const ph = phoneOf(a.p_phone); if (!ph) throw err('Enter a valid Kenyan phone number, e.g. 0712 345 678');
       if (!wardOk(a.p_ward)) throw err('That ward is outside your scope', '42501');
       if (db.contacts.some((c) => c.phone === ph && !c.deleted_at)) throw err('That record already exists (duplicate value).', '23505');
-      const c = { id: id('ct'), full_name: a.p_name.trim(), phone: ph, ward_id: a.p_ward || null, polling_station: a.p_polling_station?.trim() || null, consent_status: 'unknown', opted_out_at: null, source: 'manual', deleted_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+      const c = { id: id('ct'), full_name: a.p_name.trim(), phone: ph, ward_id: a.p_ward || null, polling_station: a.p_polling_station?.trim() || null, consent_status: 'unknown', groups: a.p_groups || [], opted_out_at: null, source: 'manual', deleted_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
       db.contacts.push(c); return c.id;
     },
     set_contact_ward(a) { const c = db.contacts.find((x) => x.id === a.p_contact); if (!c || !wardOk(c.ward_id) || !canAccess(a.p_ward)) throw err('Outside your administrative scope', '42501'); c.ward_id = a.p_ward; },
+    create_contact_group(a) {
+      if (!myAssign().length) throw err('Administrators only', '42501');
+      const key = String(a.p_name || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+      if (key.length < 2) throw err('Give the group a name of at least 2 letters');
+      if (!db.contact_groups.some((g) => g.key === key)) db.contact_groups.push({ key, name: a.p_name.trim(), created_by: me, created_at: new Date().toISOString() });
+      return key;
+    },
+    set_contact_groups(a) { const c = db.contacts.find((x) => x.id === a.p_contact); if (!c || !wardOk(c.ward_id)) throw err('Outside your administrative scope', '42501'); c.groups = a.p_groups || []; },
+    cancel_sms_campaign(a) {
+      const c = db.sms_campaigns.find((x) => x.id === a.p_campaign);
+      if (!c || !(c.created_by === me || isNat())) throw err('Campaign not found', '42501');
+      if (c.status !== 'scheduled') throw err('Only scheduled messages can be cancelled');
+      c.status = 'cancelled'; db.sms_messages.filter((m) => m.campaign_id === c.id && m.status === 'queued').forEach((m) => { m.status = 'skipped'; m.error = 'Cancelled'; });
+    },
     set_contact_opt_out(a) { const c = db.contacts.find((x) => x.id === a.p_contact); if (!c || !wardOk(c.ward_id)) throw err('Outside your administrative scope', '42501'); c.consent_status = a.p_opted_out ? 'opted_out' : 'opted_in'; },
     import_contacts(a) {
-      let ins = 0; let skip = 0;
+      let ins = 0; let skip = 0; let tag = 0;
       for (const r of a.p_rows) {
         const ph = phoneOf(r.phone);
-        if (!ph || !r.name?.trim() || !wardOk(r.ward_id) || db.contacts.some((c) => c.phone === ph && !c.deleted_at)) { skip++; continue; }
-        db.contacts.push({ id: id('ct'), full_name: r.name.trim(), phone: ph, ward_id: r.ward_id || null, polling_station: r.polling_station || null, consent_status: 'unknown', opted_out_at: null, source: 'import', deleted_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }); ins++;
+        const ex = db.contacts.find((c) => c.phone === ph && !c.deleted_at);
+        if (!ph || !r.name?.trim() || !wardOk(r.ward_id)) { skip++; continue; }
+        if (ex) { if ((a.p_groups || []).length && wardOk(ex.ward_id)) { ex.groups = [...new Set([...(ex.groups || []), ...a.p_groups])]; tag++; } else skip++; continue; }
+        db.contacts.push({ id: id('ct'), full_name: r.name.trim(), phone: ph, ward_id: r.ward_id || null, polling_station: r.polling_station || null, groups: a.p_groups || [], consent_status: 'unknown', opted_out_at: null, source: 'import', deleted_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() }); ins++;
       }
-      return [{ out_inserted: ins, out_skipped: skip }];
+      return [{ out_inserted: ins, out_skipped: skip, out_tagged: tag }];
     },
     create_sms_campaign(a) {
       if (!myAssign().length) throw err('Administrators only', '42501');
       if (!a.p_message?.trim()) throw err('Write a message first');
       const t = db.contacts.filter((c) => !c.deleted_at && c.consent_status !== 'opted_out' && (c.ward_id ? canAccess(c.ward_id) : (isNat() && !a.p_unit_ids))
-        && (!a.p_unit_ids || (c.ward_id && a.p_unit_ids.some((u) => within(c.ward_id, u)))) && (!a.p_polling_station || c.polling_station?.toLowerCase() === a.p_polling_station.toLowerCase()));
+        && (!a.p_unit_ids || (c.ward_id && a.p_unit_ids.some((u) => within(c.ward_id, u)))) && (!a.p_groups?.length || (c.groups || []).some((g) => a.p_groups.includes(g))) && (!a.p_polling_station || c.polling_station?.toLowerCase() === a.p_polling_station.toLowerCase()));
       if (!t.length) throw err('No contacts match that audience');
-      const camp = { id: id('sms'), name: a.p_name.trim(), message: a.p_message.trim(), audience: { unit_ids: a.p_unit_ids, polling_station: a.p_polling_station }, status: 'queued', recipient_count: t.length, created_by: me, created_at: new Date().toISOString(), sent_at: null };
+      if (a.p_scheduled_for && new Date(a.p_scheduled_for) < new Date(Date.now() + 60e3)) throw err('Choose a send time between 1 minute and 90 days from now');
+      const camp = { id: id('sms'), name: a.p_name.trim(), message: a.p_message.trim(), audience: { unit_ids: a.p_unit_ids, polling_station: a.p_polling_station, groups: a.p_groups }, status: a.p_scheduled_for ? 'scheduled' : 'queued', scheduled_for: a.p_scheduled_for || null, recipient_count: t.length, created_by: me, created_at: new Date().toISOString(), sent_at: null };
       db.sms_campaigns.push(camp); t.forEach((c) => db.sms_messages.push({ id: id('m'), campaign_id: camp.id, contact_id: c.id, phone: c.phone, status: 'queued', provider_message_id: null, error: null, sent_at: null, delivered_at: null, created_at: camp.created_at }));
       audit('create_sms_campaign', 'sms_campaigns', camp.id, { recipients: t.length }); return [{ out_campaign_id: camp.id, out_recipients: t.length }];
     },
@@ -346,6 +366,8 @@ export function createDemoClient() {
     is(c, v) { this.f.push((r) => (r[c] ?? null) === v); return this; }
     in(c, v) { this.f.push((r) => v.includes(r[c])); return this; }
     ilike(c, p) { const re = new RegExp(String(p).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*'), 'i'); this.f.push((r) => re.test(String(r[c] ?? ''))); return this; }
+    overlaps(c, v) { this.f.push((r) => (r[c] || []).some((x) => v.includes(x))); return this; }
+    contains(c, v) { this.f.push((r) => v.every((x) => (r[c] || []).includes(x))); return this; }
     gte(c, v) { this.f.push((r) => r[c] >= v); return this; }
     order(c, o = {}) { this.ord.push([c, o.ascending !== false]); return this; }
     limit(k) { this.lim = k; return this; }
