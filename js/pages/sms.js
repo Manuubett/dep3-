@@ -2,13 +2,13 @@ import { sb, run, rpc } from '../supabase.js';
 import { state, isNational } from '../state.js';
 import { navigate, render } from '../router.js';
 import { getNational, loadChildren, childType, typeLabel } from '../units.js';
-import { h, card, field, pageHeader, fmtDate, fmtDateTime, toast, withBusy, confirmDialog, openModal, emptyState, select, tableOf, spinner, errorPanel, debounce } from '../ui.js';
+import { h, card, field, promptDialog, pageHeader, fmtDate, fmtDateTime, toast, withBusy, confirmDialog, openModal, emptyState, select, tableOf, spinner, errorPanel, debounce } from '../ui.js';
 import { listView } from './admin.js';
 import { callout } from '../widgets.js';
 
 const CONSENT = { unknown: 'Not asked', opted_in: 'Agreed', opted_out: 'Opted out' };
 const consentBadge = (s) => h('span', { class: 'badge b-' + s }, CONSENT[s] || s);
-const smsBadge = (s) => h('span', { class: 'badge b-' + s }, { queued: 'Queued', sending: 'Sending', sent: 'Sent', delivered: 'Delivered', failed: 'Failed' }[s] || s);
+const smsBadge = (s) => h('span', { class: 'badge b-' + s }, { scheduled: 'Scheduled', queued: 'Queued', sending: 'Sending', sent: 'Sent', delivered: 'Delivered', failed: 'Failed', cancelled: 'Cancelled', skipped: 'Skipped' }[s] || s);
 const showPhone = (p) => (/^\+254\d{9}$/.test(p) ? '0' + p.slice(4, 7) + ' ' + p.slice(7, 10) + ' ' + p.slice(10) : p);
 
 /** Same rules as the SQL function normalize_ke_phone(). */
@@ -40,36 +40,57 @@ async function allWardsInScope() {
   return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/* ---- groups (women, youth, council, a rally...) ---- */
+const loadGroups = async () => (await run(sb.from('contact_groups').select('*').order('name'))).data;
+function groupChecks(groups, selected = []) {
+  const boxes = groups.map((g) => { const cb = h('input', { type: 'checkbox', value: g.key }); cb.checked = selected.includes(g.key); return { g, cb }; });
+  return { el: h('div', { class: 'chips' }, boxes.map(({ g, cb }) => h('label', { class: 'chip' }, cb, h('span', g.name)))), get: () => boxes.filter((b) => b.cb.checked).map((b) => b.g.key), onChange: (fn) => boxes.forEach((b) => b.cb.addEventListener('change', fn)) };
+}
+async function newGroup() {
+  const name = await promptDialog({ title: 'New group', label: 'Group name', required: true, confirmText: 'Create group', placeholder: 'e.g. Kyeni South rally' });
+  if (!name) return null;
+  const key = await rpc('create_contact_group', { p_name: name }); toast(`Group “${name.trim()}” created.`, 'success'); return key;
+}
+
 /* ================================================================== contacts */
 export async function contactsPage() {
-  const wards = await allWardsInScope();
+  const wards = await allWardsInScope(); const groups = await loadGroups(); const gmap = Object.fromEntries(groups.map((g) => [g.key, g.name]));
   const nat = isNational();
   if (!wards.length && !nat) return emptyState('Contacts are kept at ward level', 'Your role covers a branch, which is below that. Ask a ward or higher administrator to message these people.');
   const search = h('input', { type: 'search', placeholder: 'Search name or phone', 'aria-label': 'Search' });
   const ward = select([{ value: '', label: 'All wards' }, ...wards.map((w) => ({ value: w.id, label: w.name })), ...(nat ? [{ value: 'none', label: 'No ward set' }] : [])], '', { 'aria-label': 'Ward' });
   const status = select([{ value: '', label: 'Any status' }, { value: 'unknown', label: 'Not asked' }, { value: 'opted_in', label: 'Agreed' }, { value: 'opted_out', label: 'Opted out' }], '', { 'aria-label': 'Consent' });
+  const group = select([{ value: '', label: 'All groups' }, ...groups.map((g) => ({ value: g.key, label: g.name }))], '', { 'aria-label': 'Group' });
   const PAGE = 25;
   const toggle = (c) => (e) => { e.stopPropagation(); const out = c.consent_status !== 'opted_out';
     withBusy(e.currentTarget, async () => { await rpc('set_contact_opt_out', { p_contact: c.id, p_opted_out: out }); toast(out ? `${c.full_name} will not receive messages.` : `${c.full_name} can receive messages again.`, 'success'); render(); }); };
   const head = pageHeader('Contacts', 'People you can message. Each belongs to a ward.', [
-    h('button', { class: 'btn', type: 'button', onclick: () => importDialog(wards) }, 'Import from Excel'),
-    h('button', { class: 'btn primary', type: 'button', onclick: () => addDialog(wards) }, 'Add contact')]);
+    h('button', { class: 'btn', type: 'button', onclick: async () => { if (await newGroup()) render(); } }, 'New group'),
+    h('button', { class: 'btn', type: 'button', onclick: () => importDialog(wards, groups) }, 'Import from Excel'),
+    h('button', { class: 'btn primary', type: 'button', onclick: () => addDialog(wards, groups) }, 'Add contact')]);
   return h('div', head, listView({
-    controls: [search, ward, status],
+    controls: [search, ward, group, status],
     fetchPage: async (page) => {
       let q = sb.from('contacts').select('*, ward:organizational_units!ward_id(name)', { count: 'exact' }).order('full_name').range((page - 1) * PAGE, page * PAGE - 1);
       if (ward.value === 'none') q = q.is('ward_id', null); else if (ward.value) q = q.eq('ward_id', ward.value);
       if (status.value) q = q.eq('consent_status', status.value);
+      if (group.value) q = q.overlaps('groups', [group.value]);
       const t = search.value.trim();
       if (t) { const digits = t.replace(/\D/g, ''); q = digits.length >= 4 && digits.length === t.replace(/[\s+]/g, '').length ? q.ilike('phone', `%${digits.slice(-9)}%`) : q.ilike('full_name', `%${t}%`); }
       const { data, count } = await run(q); return { rows: data, total: count };
     },
-    headers: ['Name', 'Phone', 'Ward', 'Polling station', 'Messages', { label: '', right: true }],
-    toRow: (c) => ({ cells: [h('b', c.full_name), showPhone(c.phone), c.ward?.name || '—', c.polling_station || '—', consentBadge(c.consent_status),
-      h('div', { class: 'actions end' }, !c.ward_id ? h('button', { class: 'btn small', type: 'button', onclick: (e) => { e.stopPropagation(); wardDialog(c, wards); } }, 'Set ward') : null,
+    headers: ['Name', 'Phone', 'Ward', 'Groups', 'Polling station', 'Messages', { label: '', right: true }],
+    toRow: (c) => ({ cells: [h('b', c.full_name), showPhone(c.phone), c.ward?.name || '—', h('div', { class: 'chips static' }, (c.groups || []).map((k) => h('span', { class: 'tag' }, gmap[k] || k))), c.polling_station || '—', consentBadge(c.consent_status),
+      h('div', { class: 'actions end' }, h('button', { class: 'btn small', type: 'button', onclick: (e) => { e.stopPropagation(); groupsDialog(c, groups); } }, 'Groups'), !c.ward_id ? h('button', { class: 'btn small', type: 'button', onclick: (e) => { e.stopPropagation(); wardDialog(c, wards); } }, 'Set ward') : null,
         h('button', { class: 'btn small', type: 'button', onclick: toggle(c) }, c.consent_status === 'opted_out' ? 'Allow messages' : 'Stop messages'))] }),
     empty: ['No contacts yet', 'Add one, or import your Excel list.'],
   }));
+}
+
+function groupsDialog(c, groups) {
+  const gc = groupChecks(groups, c.groups || []); const ok = h('button', { class: 'btn primary', type: 'button' }, 'Save groups');
+  const dlg = openModal({ title: `Groups for ${c.full_name}`, body: [h('p', { class: 'hint' }, 'A person can be in several groups.'), gc.el], actions: [h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'), ok] });
+  ok.onclick = () => withBusy(ok, async () => { await rpc('set_contact_groups', { p_contact: c.id, p_groups: gc.get() }); dlg.close(); toast('Groups saved.', 'success'); render(); });
 }
 
 function wardDialog(c, wards) {
@@ -78,16 +99,17 @@ function wardDialog(c, wards) {
   ok.onclick = () => withBusy(ok, async () => { if (!w.value) throw new Error('Choose a ward.'); await rpc('set_contact_ward', { p_contact: c.id, p_ward: w.value }); dlg.close(); toast('Ward saved.', 'success'); render(); });
 }
 
-function addDialog(wards) {
+function addDialog(wards, groups) {
+  const gc = groupChecks(groups);
   const name = h('input', { required: true, autocomplete: 'off' }); const phone = h('input', { type: 'tel', required: true, placeholder: '0712 345 678' });
   const w = select([{ value: '', label: isNational() ? 'No ward' : 'Choose a ward' }, ...wards.map((x) => ({ value: x.id, label: x.name }))], '');
   const ps = h('input', { placeholder: 'e.g. Kiini Tea Buying Centre' }); const ok = h('button', { class: 'btn primary', type: 'button' }, 'Add contact');
-  const dlg = openModal({ title: 'Add a contact', body: [field('Full name', name), field('Phone number', phone, 'Kenyan mobile, e.g. 0712 345 678'), field('Ward', w), field('Polling station (optional)', ps)],
+  const dlg = openModal({ title: 'Add a contact', body: [field('Full name', name), field('Phone number', phone, 'Kenyan mobile, e.g. 0712 345 678'), field('Ward', w), field('Polling station (optional)', ps), field('Groups', gc.el)],
     actions: [h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'), ok] });
   ok.onclick = () => withBusy(ok, async () => {
     if (!name.value.trim()) throw new Error('Enter the person’s name.');
     if (!normalizePhone(phone.value)) throw new Error('Enter a valid Kenyan phone number, such as 0712 345 678.');
-    await rpc('add_contact', { p_name: name.value, p_phone: phone.value, p_ward: w.value || null, p_polling_station: ps.value });
+    await rpc('add_contact', { p_name: name.value, p_phone: phone.value, p_ward: w.value || null, p_polling_station: ps.value, p_groups: gc.get() });
     dlg.close(); toast('Contact added.', 'success'); render();
   });
 }
@@ -131,22 +153,25 @@ function wardFromFilename(name, wards) {
   return hit.length && (hit.length === 1 || hit[0][1].id === hit[1][1].id || hit[0][0].length > hit[1][0].length) ? hit[0][1] : null;
 }
 
-function importDialog(wards) {
+function importDialog(wards, groups) {
   const files = h('input', { type: 'file', multiple: true, accept: '.xlsx,.xls,.csv' });
   const fallback = select([{ value: '', label: 'Not needed' }, ...wards.map((w) => ({ value: w.id, label: w.name }))], '');
+  const grp = select([{ value: '', label: 'No group' }, ...groups.map((g) => ({ value: g.key, label: g.name })), { value: '__new', label: '+ New group…' }], '');
+  grp.addEventListener('change', async () => { if (grp.value !== '__new') return; const key = await newGroup(); grp.value = ''; if (key) { const o = h('option', { value: key }, key); grp.insertBefore(o, grp.lastElementChild); grp.value = key; } });
   const out = h('div');
   const dlg = openModal({ wide: true, title: 'Import contacts', body: [
     h('p', { class: 'hint' }, 'Choose one or more Excel or CSV files. The system finds the name, phone, ward and polling station columns, fixes phone numbers, and saves everyone. If a file has no ward column, the ward is taken from the file name.'),
-    field('Excel or CSV files', files), field('Ward to use when a file does not say', fallback, 'Only needed if the file name does not contain the ward either.'), out],
+    field('Excel or CSV files', files), field('Ward to use when a file does not say', fallback, 'Only needed if the file name does not contain the ward either.'),
+    field('Add everyone in these files to a group', grp, 'For an attendance list, pick or create a group such as “Kyeni South rally”. People already saved are added to the group too.'), out],
   actions: [h('button', { class: 'btn', type: 'button', onclick: () => { dlg.close(); render(); } }, 'Close')] });
   files.addEventListener('change', go);
 
   async function go() {
     const list = [...files.files]; if (!list.length) return;
-    files.disabled = true; fallback.disabled = true; out.replaceChildren(spinner());
+    files.disabled = true; fallback.disabled = true; grp.disabled = true; out.replaceChildren(spinner());
     const fb = wards.find((w) => w.id === fallback.value) || null; const problems = []; const report = []; const seen = new Set(); let added = 0;
     for (const f of list) {
-      const line = { file: f.name, read: 0, added: 0, skipped: 0, note: '' };
+      const line = { file: f.name, read: 0, added: 0, tagged: 0, skipped: 0, note: '' };
       let rows;
       try { rows = await readSheet(f); } catch (e) { line.note = 'Could not read this file'; report.push(line); continue; }
       const hint = wardFromFilename(f.name, wards); const ready = [];
@@ -165,7 +190,7 @@ function importDialog(wards) {
       });
       if (!hint && !fb && rows.length && !rows.some((r) => pick(r, /^ward/))) line.note = 'No ward in the file or file name';
       for (let i = 0; i < ready.length; i += 500) {
-        try { const res = await rpc('import_contacts', { p_rows: ready.slice(i, i + 500) }); const x = Array.isArray(res) ? res[0] : res; line.added += x.out_inserted; line.skipped += x.out_skipped; }
+        try { const res = await rpc('import_contacts', { p_rows: ready.slice(i, i + 500), p_groups: grp.value ? [grp.value] : [] }); const x = Array.isArray(res) ? res[0] : res; line.added += x.out_inserted; line.skipped += x.out_skipped; line.tagged += x.out_tagged || 0; }
         catch (e) { line.note = e.message; line.skipped += ready.slice(i, i + 500).length; }
       }
       added += line.added; report.push(line);
@@ -176,10 +201,10 @@ function importDialog(wards) {
     } }, `Download the ${problems.length} rows to check`);
     out.replaceChildren(...[
       callout(added ? 'ok' : 'warn', h('b', `${added} contacts added. `), added ? 'They are ready to message.' : 'Nothing new was saved.'),
-      tableOf(['File', 'Rows read', 'Added', 'Skipped'], report.map((l) => ({ cells: [h('div', l.file, l.note ? h('div', { class: 'small text-bad' }, l.note) : null), l.read, l.added, l.skipped] }))),
+      tableOf(['File', 'Rows read', 'Added', 'Already saved, added to group', 'Skipped'], report.map((l) => ({ cells: [h('div', l.file, l.note ? h('div', { class: 'small text-bad' }, l.note) : null), l.read, l.added, l.tagged, l.skipped] }))),
       h('p', { class: 'hint' }, 'Skipped means the number was already saved, the phone was not valid, or the person is outside your area.'),
       problems.length ? dl : null].filter(Boolean));
-    files.disabled = false; fallback.disabled = false; files.value = '';
+    files.disabled = false; fallback.disabled = false; grp.disabled = false; files.value = '';
   }
 }
 
@@ -213,13 +238,18 @@ function smsParts(text) {
 export async function sendSmsPage() {
   const wards = await allWardsInScope();
   if (!wards.length && !isNational()) return emptyState('SMS goes to ward-level contacts', 'Your role covers a branch. Ask a ward or higher administrator to send messages.');
-  let audience = null;
+  let audience = null; const groups = await loadGroups(); const gc = groupChecks(groups);
   const name = h('input', { value: `Message of ${new Date().toLocaleDateString('en-KE', { day: 'numeric', month: 'short' })}`, required: true });
   const poll = select([{ value: '', label: 'All polling stations' }], '', { 'aria-label': 'Polling station' });
   const msg = h('textarea', { rows: 5, maxlength: 640, placeholder: 'Write your message. Keep it short and say who it is from.' });
   const counter = h('div', { class: 'sms-meta' }); const reach = h('div', { class: 'reach' }, 'Counting recipients…');
   const send = h('button', { class: 'btn primary', type: 'button', disabled: true }, 'Review and send');
   let count = 0;
+  const pad = (n) => String(n).padStart(2, '0'); const local = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const mode = select([{ value: 'now', label: 'Send now' }, { value: 'later', label: 'Send later' }], 'now', { 'aria-label': 'When' });
+  const soon = new Date(Date.now() + 3600e3); soon.setMinutes(0, 0, 0);
+  const when = h('input', { type: 'datetime-local', min: local(new Date(Date.now() + 120e3)), value: local(soon), hidden: true, 'aria-label': 'Send time' });
+  mode.addEventListener('change', () => { when.hidden = mode.value !== 'later'; updateMeta(); });
 
   const unitIds = () => (audience.unit_type === 'national' ? null : [audience.id]);
   async function refresh() {
@@ -227,6 +257,7 @@ export async function sendSmsPage() {
     let q = sb.from('contacts').select('id', { count: 'exact', head: true }).neq('consent_status', 'opted_out');
     if (audience.unit_type !== 'national') { const w = await wardsUnder(audience); if (!w.length) { reach.textContent = 'No wards here.'; return; } q = q.in('ward_id', w.map((x) => x.id)); }
     if (poll.value) q = q.eq('polling_station', poll.value);
+    if (gc.get().length) q = q.overlaps('groups', gc.get());
     const { count: n } = await run(q); count = n || 0;
     reach.replaceChildren(h('b', String(count)), count === 1 ? ' person will receive this' : ' people will receive this');
     updateMeta();
@@ -241,28 +272,31 @@ export async function sendSmsPage() {
   function updateMeta() {
     const p = smsParts(msg.value);
     counter.replaceChildren(`${p.chars}/640 characters · ${p.parts} SMS per person`, p.uni ? ' · special characters make messages shorter' : '', count && p.parts ? ` · about ${count * p.parts} SMS in total` : '');
-    send.disabled = !(count > 0 && msg.value.trim());
+    send.disabled = !(count > 0 && msg.value.trim()); send.textContent = mode.value === 'later' ? 'Review and schedule' : 'Review and send';
   }
   const picker = await audiencePicker(async (u) => { audience = u; poll.value = ''; await loadStations(); await refresh(); });
   audience = picker.get(); await loadStations(); await refresh();
-  poll.addEventListener('change', refresh); msg.addEventListener('input', updateMeta);
+  poll.addEventListener('change', refresh); msg.addEventListener('input', updateMeta); gc.onChange(refresh);
 
   send.onclick = () => withBusy(send, async () => {
     const text = msg.value.trim(); if (!text) throw new Error('Write a message first.'); if (!name.value.trim()) throw new Error('Give the message a name so you can find it later.');
-    const where = audience.unit_type === 'national' ? 'everyone' : audience.name + (poll.value ? ` · ${poll.value}` : '');
-    const ok = await confirmDialog({ title: `Send to ${count} ${count === 1 ? 'person' : 'people'}?`, message: `Audience: ${where}.\n\n“${text.length > 160 ? text.slice(0, 157) + '…' : text}”\n\nSent messages cannot be recalled.`, confirmText: `Send ${count} ${count === 1 ? 'message' : 'messages'}` });
+    const later = mode.value === 'later'; const at = later ? new Date(when.value) : null;
+    if (later && (!when.value || Number.isNaN(+at) || at < new Date(Date.now() + 90e3))) throw new Error('Choose a send time at least 2 minutes from now.');
+    const picked = gc.get().map((k) => groups.find((g) => g.key === k)?.name || k);
+    const where = (audience.unit_type === 'national' ? 'everyone' : audience.name + (poll.value ? ` · ${poll.value}` : '')) + (picked.length ? `, groups: ${picked.join(', ')}` : '');
+    const ok = await confirmDialog({ title: later ? `Schedule for ${count} ${count === 1 ? 'person' : 'people'}?` : `Send to ${count} ${count === 1 ? 'person' : 'people'}?`, message: `Audience: ${where}.\n${later ? `Goes out: ${at.toLocaleString('en-KE', { dateStyle: 'full', timeStyle: 'short' })}.\n` : ''}\n“${text.length > 160 ? text.slice(0, 157) + '…' : text}”\n\n${later ? 'You can cancel it until it is sent.' : 'Sent messages cannot be recalled.'}`, confirmText: later ? 'Schedule message' : `Send ${count} ${count === 1 ? 'message' : 'messages'}` });
     if (!ok) return;
-    const res = await rpc('create_sms_campaign', { p_name: name.value, p_message: text, p_unit_ids: unitIds(), p_polling_station: poll.value || null });
+    const res = await rpc('create_sms_campaign', { p_name: name.value, p_message: text, p_unit_ids: unitIds(), p_polling_station: poll.value || null, p_groups: gc.get().length ? gc.get() : null, p_scheduled_for: later ? at.toISOString() : null });
     const row = Array.isArray(res) ? res[0] : res;
-    const { error } = await sb.functions.invoke('send-sms', { body: { campaign_id: row.out_campaign_id } });
-    if (error) toast('Saved, but sending did not start. Open the campaign and press Retry.', 'error'); else toast('Sending started.', 'success');
+    if (later) toast('Scheduled. It will be sent at the time you chose.', 'success');
+    else { const { error } = await sb.functions.invoke('send-sms', { body: { campaign_id: row.out_campaign_id } }); if (error) toast('Saved, but sending did not start. Open the campaign and press Retry.', 'error'); else toast('Sending started.', 'success'); }
     navigate('/sms/' + row.out_campaign_id);
   });
 
   return h('div', pageHeader('Send SMS', 'Choose who gets it, write the message, check the count, then send.'),
     h('div', { class: 'grid sms-layout' },
-      card('Who should get it', picker.el, h('div', { class: 'form-grid' }, field('Polling station', poll)), reach, h('p', { class: 'hint' }, 'People who stopped messages are never included.')),
-      card('Your message', field('Name (only you see this)', name), field('Message', msg), counter, h('div', { class: 'actions' }, send))));
+      card('Who should get it', picker.el, h('div', { class: 'form-grid' }, field('Polling station', poll)), field('Groups', gc.el, 'Tick groups to reach only them, such as Youth or a rally list. Leave empty for everyone in the area.'), reach, h('p', { class: 'hint' }, 'People who stopped messages are never included.')),
+      card('Your message', field('Name (only you see this)', name), field('Message', msg), counter, field('When', h('div', { class: 'when' }, mode, when), 'Schedule a thank-you for the end of an event, then cancel it any time before it goes.'), h('div', { class: 'actions' }, send))));
 }
 
 /* ================================================================== history + detail */
@@ -271,8 +305,8 @@ export async function smsHistoryPage() {
   const stats = {};
   if (data.length) { const { data: ms } = await run(sb.from('sms_messages').select('campaign_id,status').in('campaign_id', data.map((c) => c.id)).limit(20000)); ms.forEach((m) => { (stats[m.campaign_id] ||= {})[m.status] = (stats[m.campaign_id][m.status] || 0) + 1; }); }
   return h('div', pageHeader('SMS history', 'Every message you sent, with delivery results.', h('a', { class: 'btn primary', href: '#/sms/new' }, 'Send SMS')),
-    data.length ? tableOf(['Name', 'Message', 'People', 'Delivered', 'Failed', 'Status', 'Sent'], data.map((c) => { const s = stats[c.id] || {};
-      return { raw: c, cells: [h('b', c.name), h('span', { class: 'clip' }, c.message), c.recipient_count, (s.delivered || 0) + '', s.failed ? h('b', { class: 'text-bad' }, String(s.failed)) : '0', smsBadge(c.status), fmtDate(c.sent_at || c.created_at)] }; }),
+    data.length ? tableOf(['Name', 'Message', 'People', 'Delivered', 'Failed', 'Status', 'When'], data.map((c) => { const s = stats[c.id] || {};
+      return { raw: c, cells: [h('b', c.name), h('span', { class: 'clip' }, c.message), c.recipient_count, (s.delivered || 0) + '', s.failed ? h('b', { class: 'text-bad' }, String(s.failed)) : '0', smsBadge(c.status), c.status === 'scheduled' ? fmtDateTime(c.scheduled_for) : fmtDate(c.sent_at || c.created_at)] }; }),
     { onRowClick: (r) => navigate('/sms/' + r.raw.id) }) : card(null, emptyState('No messages sent yet', 'Your first campaign will show up here.', h('a', { class: 'btn primary', href: '#/sms/new' }, 'Send an SMS'))));
 }
 
@@ -283,15 +317,19 @@ export async function smsCampaignPage({ params }) {
   async function draw() {
     const [{ data: cur }, { data: ms }] = await Promise.all([run(sb.from('sms_campaigns').select('*').eq('id', c.id).maybeSingle()), run(sb.from('sms_messages').select('*').eq('campaign_id', c.id).order('created_at').limit(2000))]);
     const n = (s) => ms.filter((m) => m.status === s).length; const failed = ms.filter((m) => m.status === 'failed'); const pending = ms.filter((m) => m.status === 'queued').length;
+    const sched = cur.status === 'scheduled'; const stopped = sched || cur.status === 'cancelled';
+    const cancel = h('button', { class: 'btn danger', type: 'button' }, 'Cancel this message');
+    cancel.onclick = async () => { if (await confirmDialog({ title: 'Cancel this scheduled message?', message: 'Nobody will receive it.', confirmText: 'Cancel message', danger: true })) withBusy(cancel, async () => { await rpc('cancel_sms_campaign', { p_campaign: c.id }); toast('Message cancelled.', 'success'); draw(); }); };
     const retry = h('button', { class: 'btn', type: 'button' }, `Send the ${pending + failed.length} unsent`);
     retry.onclick = () => withBusy(retry, async () => { const { error } = await sb.functions.invoke('send-sms', { body: { campaign_id: c.id } }); if (error) throw new Error('Sending did not start. Check the send-sms function.'); toast('Retrying.', 'success'); draw(); });
     statusSlot.replaceChildren(smsBadge(cur.status));
     body.replaceChildren(...[
-      h('div', { class: 'stat-row' }, [['Queued', n('queued')], ['Sent', n('sent')], ['Delivered', n('delivered')], ['Failed', n('failed')]].map(([k, v]) => h('div', { class: 'stat' }, h('b', String(v)), h('span', k)))),
-      pending + failed.length ? h('div', { class: 'actions' }, retry) : null,
+      h('div', { class: 'stat-row' }, [['Queued', n('queued')], ['Sent', n('sent')], ['Delivered', n('delivered')], ['Failed', n('failed')], ...(n('skipped') ? [['Skipped', n('skipped')]] : [])].map(([k, v]) => h('div', { class: 'stat' }, h('b', String(v)), h('span', k)))),
+      sched ? callout('warn', h('b', `Scheduled for ${fmtDateTime(cur.scheduled_for)}. `), 'It goes out automatically at that time.', h('div', { class: 'gap' }), cancel) : null,
+      !stopped && pending + failed.length ? h('div', { class: 'actions' }, retry) : null,
       card('Recipients', tableOf(['Phone', 'Status', 'Detail'], ms.slice(0, 200).map((m) => ({ cells: [showPhone(m.phone), smsBadge(m.status), m.error || (m.delivered_at ? 'Delivered ' + fmtDateTime(m.delivered_at) : m.sent_at ? 'Sent ' + fmtDateTime(m.sent_at) : '—')] }))), ms.length > 200 ? h('p', { class: 'hint' }, `Showing 200 of ${ms.length}.`) : null)].filter(Boolean));
     clearInterval(timer);
-    if (cur && (cur.status === 'queued' || cur.status === 'sending' || n('sent'))) timer = setInterval(() => { if (!document.body.contains(body)) clearInterval(timer); else draw(); }, 6000);
+    if (cur && (['queued', 'sending', 'scheduled'].includes(cur.status) || n('sent'))) timer = setInterval(() => { if (!document.body.contains(body)) clearInterval(timer); else draw(); }, cur.status === 'scheduled' ? 20000 : 6000);
   }
   await draw();
   return h('div', h('div', { class: 'crumbs' }, h('a', { href: '#/sms' }, 'SMS history'), h('span', '/'), h('span', c.name)),
