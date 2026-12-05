@@ -66,9 +66,16 @@ export async function contactsPage() {
     },
     headers: ['Name', 'Phone', 'Ward', 'Polling station', 'Messages', { label: '', right: true }],
     toRow: (c) => ({ cells: [h('b', c.full_name), showPhone(c.phone), c.ward?.name || '—', c.polling_station || '—', consentBadge(c.consent_status),
-      h('button', { class: 'btn small', type: 'button', onclick: toggle(c) }, c.consent_status === 'opted_out' ? 'Allow messages' : 'Stop messages')] }),
+      h('div', { class: 'actions end' }, !c.ward_id ? h('button', { class: 'btn small', type: 'button', onclick: (e) => { e.stopPropagation(); wardDialog(c, wards); } }, 'Set ward') : null,
+        h('button', { class: 'btn small', type: 'button', onclick: toggle(c) }, c.consent_status === 'opted_out' ? 'Allow messages' : 'Stop messages'))] }),
     empty: ['No contacts yet', 'Add one, or import your Excel list.'],
   }));
+}
+
+function wardDialog(c, wards) {
+  const w = select([{ value: '', label: 'Choose a ward' }, ...wards.map((x) => ({ value: x.id, label: x.name }))], ''); const ok = h('button', { class: 'btn primary', type: 'button' }, 'Save ward');
+  const dlg = openModal({ title: `Set ward for ${c.full_name}`, body: [field('Ward', w)], actions: [h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'), ok] });
+  ok.onclick = () => withBusy(ok, async () => { if (!w.value) throw new Error('Choose a ward.'); await rpc('set_contact_ward', { p_contact: c.id, p_ward: w.value }); dlg.close(); toast('Ward saved.', 'success'); render(); });
 }
 
 function addDialog(wards) {
@@ -116,50 +123,64 @@ function matchWard(text, wards) {
   return pre.length === 1 ? pre[0] : null;
 }
 
+const csvCell = (v) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+function wardFromFilename(name, wards) {
+  const n = norm(name.replace(/\.[^.]+$/, ''));
+  const keys = wards.flatMap((w) => [[norm(w.name), w], ...w.name.split('/').filter((p) => norm(p).length >= 5 && p !== w.name).map((p) => [norm(p), w])]);
+  const hit = keys.filter(([k]) => n.includes(k)).sort((a, b) => b[0].length - a[0].length);
+  return hit.length && (hit.length === 1 || hit[0][1].id === hit[1][1].id || hit[0][0].length > hit[1][0].length) ? hit[0][1] : null;
+}
+
 function importDialog(wards) {
-  const file = h('input', { type: 'file', accept: '.xlsx,.xls,.csv', required: true });
-  const fallback = select([{ value: '', label: 'None (the file has a Ward column)' }, ...wards.map((w) => ({ value: w.id, label: w.name }))], '');
-  const out = h('div'); const go = h('button', { class: 'btn primary', type: 'button', disabled: true }, 'Import');
-  let ready = [];
+  const files = h('input', { type: 'file', multiple: true, accept: '.xlsx,.xls,.csv' });
+  const fallback = select([{ value: '', label: 'Not needed' }, ...wards.map((w) => ({ value: w.id, label: w.name }))], '');
+  const out = h('div');
   const dlg = openModal({ wide: true, title: 'Import contacts', body: [
-    h('p', { class: 'hint' }, 'Use a sheet with columns for name, phone and (optionally) ward and polling station. Nothing is saved until you press Import.'),
-    field('Excel or CSV file', file), field('Ward for rows that have none', fallback, 'Useful when one file is for a single ward.'), out],
-  actions: [h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'), go] });
-  file.addEventListener('change', analyse); fallback.addEventListener('change', analyse);
-  async function analyse() {
-    if (!file.files[0]) return;
-    out.replaceChildren(spinner()); go.disabled = true;
-    try {
-      const rows = await readSheet(file.files[0]); const fb = wards.find((w) => w.id === fallback.value) || null;
-      const seen = new Set(); const bad = []; const unknown = new Set(); let dupes = 0; ready = [];
-      for (const r of rows) {
-        const name = pick(r, /^(full\s*)?name/); const phone = normalizePhone(pick(r, /phone|mobile|tel|simu/)); const wardText = pick(r, /^ward/); const ps = pick(r, /polling/);
-        if (!name && !phone && !wardText) continue;
-        if (!name || !phone) { bad.push(name || '(no name)'); continue; }
-        if (seen.has(phone)) { dupes++; continue; } seen.add(phone);
-        let w = wardText ? matchWard(wardText, wards) : fb; if (wardText && !w) { unknown.add(wardText); w = fb; }
-        ready.push({ name, phone, ward_id: w?.id ?? null, polling_station: ps, _ward: w?.name });
+    h('p', { class: 'hint' }, 'Choose one or more Excel or CSV files. The system finds the name, phone, ward and polling station columns, fixes phone numbers, and saves everyone. If a file has no ward column, the ward is taken from the file name.'),
+    field('Excel or CSV files', files), field('Ward to use when a file does not say', fallback, 'Only needed if the file name does not contain the ward either.'), out],
+  actions: [h('button', { class: 'btn', type: 'button', onclick: () => { dlg.close(); render(); } }, 'Close')] });
+  files.addEventListener('change', go);
+
+  async function go() {
+    const list = [...files.files]; if (!list.length) return;
+    files.disabled = true; fallback.disabled = true; out.replaceChildren(spinner());
+    const fb = wards.find((w) => w.id === fallback.value) || null; const problems = []; const report = []; const seen = new Set(); let added = 0;
+    for (const f of list) {
+      const line = { file: f.name, read: 0, added: 0, skipped: 0, note: '' };
+      let rows;
+      try { rows = await readSheet(f); } catch (e) { line.note = 'Could not read this file'; report.push(line); continue; }
+      const hint = wardFromFilename(f.name, wards); const ready = [];
+      rows.forEach((r, i) => {
+        const name = pick(r, /^(full\s*)?name/); const rawPhone = pick(r, /phone|mobile|tel|simu/); const phone = normalizePhone(rawPhone); const wardText = pick(r, /^ward/); const ps = pick(r, /polling/);
+        if (!name && !rawPhone && !wardText) return;
+        line.read++;
+        const bad = (reason) => { line.skipped++; problems.push({ file: f.name, row: i + 2, name, phone: rawPhone, ward: wardText, reason }); };
+        if (!name) return bad('Name is missing');
+        if (!phone) return bad(rawPhone ? 'Phone number is not valid' : 'Phone number is missing');
+        if (seen.has(phone)) return bad('Phone number appears twice in the files');
+        let w = wardText ? matchWard(wardText, wards) : (hint || fb);
+        if (wardText && !w) { w = hint || fb; problems.push({ file: f.name, row: i + 2, name, phone: rawPhone, ward: wardText, reason: w ? `Ward "${wardText}" not recognised; used ${w.name}` : `Ward "${wardText}" not recognised; saved without a ward` }); }
+        if (!w && !isNational()) return bad('No ward found for this person');
+        seen.add(phone); ready.push({ name, phone, ward_id: w?.id ?? null, polling_station: ps });
+      });
+      if (!hint && !fb && rows.length && !rows.some((r) => pick(r, /^ward/))) line.note = 'No ward in the file or file name';
+      for (let i = 0; i < ready.length; i += 500) {
+        try { const res = await rpc('import_contacts', { p_rows: ready.slice(i, i + 500) }); const x = Array.isArray(res) ? res[0] : res; line.added += x.out_inserted; line.skipped += x.out_skipped; }
+        catch (e) { line.note = e.message; line.skipped += ready.slice(i, i + 500).length; }
       }
-      const noWard = ready.filter((r) => !r.ward_id).length;
-      out.replaceChildren(...[
-        callout('ok', h('b', `${ready.length} ready to import. `), `${rows.length} rows read.`),
-        bad.length ? callout('warn', h('b', `${bad.length} skipped: missing name or invalid phone. `), bad.slice(0, 6).join(', ') + (bad.length > 6 ? '…' : '')) : null,
-        unknown.size ? callout('warn', h('b', 'Ward not recognised: '), [...unknown].join(', '), '. Those people are imported without a ward' + (isNational() ? '.' : ' only if you are a national administrator; otherwise they are skipped.')) : null,
-        dupes ? callout('warn', `${dupes} repeated phone numbers in the file were ignored.`) : null,
-        noWard && !isNational() ? callout('bad', `${noWard} rows have no ward and will be skipped. Pick a ward above, or add a Ward column.`) : null,
-        ready.length ? tableOf(['Name', 'Phone', 'Ward', 'Polling station'], ready.slice(0, 5).map((r) => ({ cells: [r.name, showPhone(r.phone), r._ward || '—', r.polling_station || '—'] }))) : null,
-        ready.length > 5 ? h('p', { class: 'hint' }, `Showing the first 5 of ${ready.length}.`) : null].filter(Boolean));
-      go.disabled = !ready.length;
-    } catch (e) { out.replaceChildren(callout('bad', 'Could not read that file. Save it as .xlsx or .csv and try again. ' + e.message)); }
-  }
-  go.onclick = () => withBusy(go, async () => {
-    let ins = 0; let skip = 0;
-    for (let i = 0; i < ready.length; i += 500) {
-      const res = await rpc('import_contacts', { p_rows: ready.slice(i, i + 500).map(({ name, phone, ward_id, polling_station }) => ({ name, phone, ward_id, polling_station })) });
-      const r = Array.isArray(res) ? res[0] : res; ins += r.out_inserted; skip += r.out_skipped;
+      added += line.added; report.push(line);
     }
-    dlg.close(); toast(`${ins} contacts added${skip ? `, ${skip} skipped (already saved or not allowed)` : ''}.`, 'success'); render();
-  });
+    const dl = h('button', { class: 'btn', type: 'button', onclick: () => {
+      const csv = ['File,Row,Name,Phone,Ward,What to fix', ...problems.map((p) => [p.file, p.row, p.name, p.phone, p.ward, p.reason].map(csvCell).join(','))].join('\n');
+      const a = h('a', { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv' })), download: 'contacts-to-fix.csv' }); a.click();
+    } }, `Download the ${problems.length} rows to check`);
+    out.replaceChildren(...[
+      callout(added ? 'ok' : 'warn', h('b', `${added} contacts added. `), added ? 'They are ready to message.' : 'Nothing new was saved.'),
+      tableOf(['File', 'Rows read', 'Added', 'Skipped'], report.map((l) => ({ cells: [h('div', l.file, l.note ? h('div', { class: 'small text-bad' }, l.note) : null), l.read, l.added, l.skipped] }))),
+      h('p', { class: 'hint' }, 'Skipped means the number was already saved, the phone was not valid, or the person is outside your area.'),
+      problems.length ? dl : null].filter(Boolean));
+    files.disabled = false; fallback.disabled = false; files.value = '';
+  }
 }
 
 /* ================================================================== audience picker + send */

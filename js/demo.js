@@ -306,6 +306,7 @@ export function createDemoClient() {
       const c = { id: id('ct'), full_name: a.p_name.trim(), phone: ph, ward_id: a.p_ward || null, polling_station: a.p_polling_station?.trim() || null, consent_status: 'unknown', opted_out_at: null, source: 'manual', deleted_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
       db.contacts.push(c); return c.id;
     },
+    set_contact_ward(a) { const c = db.contacts.find((x) => x.id === a.p_contact); if (!c || !wardOk(c.ward_id) || !canAccess(a.p_ward)) throw err('Outside your administrative scope', '42501'); c.ward_id = a.p_ward; },
     set_contact_opt_out(a) { const c = db.contacts.find((x) => x.id === a.p_contact); if (!c || !wardOk(c.ward_id)) throw err('Outside your administrative scope', '42501'); c.consent_status = a.p_opted_out ? 'opted_out' : 'opted_in'; },
     import_contacts(a) {
       let ins = 0; let skip = 0;

@@ -22,7 +22,7 @@ Administrators: review queue, application detail with approve/reject, applicatio
 National only: party structure, settings, audit log, membership status changes.
 
 ## Contacts and SMS
-Run in the Supabase SQL editor, in this order: `sql/002_contacts_sms.sql`, then `sql/004_import_contacts.sql`.
+Run in the Supabase SQL editor, in this order: `sql/002_contacts_sms.sql`, then `sql/004_import_contacts.sql`, then `sql/005_set_contact_ward.sql`.
 Deploy the functions and set secrets:
 
     supabase functions deploy send-sms
