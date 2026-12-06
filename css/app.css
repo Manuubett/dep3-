@@ -232,3 +232,10 @@ code { font: .82rem ui-monospace, monospace; background: var(--surface-2); paddi
 .chips.static { gap: 4px; } .tag { padding: 2px 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: .78rem; white-space: nowrap; }
 .when { display: flex; gap: 10px; flex-wrap: wrap; } .when select, .when input { flex: 1 1 180px; }
 .when input[hidden] { display: none; }
+
+/* contacts: tick people and add them to a group */
+.selbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; margin: 0 0 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); position: sticky; top: 0; z-index: 5; }
+.selbar.on { border-color: var(--brand, currentColor); }
+.selbar .hint { margin: 0 auto 0 0; flex: 1 1 220px; }
+.selbar b { margin-right: 4px; }
+td input[type=checkbox] { width: 18px; height: 18px; cursor: pointer; }
