@@ -318,6 +318,18 @@ export function createDemoClient() {
       return key;
     },
     set_contact_groups(a) { const c = db.contacts.find((x) => x.id === a.p_contact); if (!c || !wardOk(c.ward_id)) throw err('Outside your administrative scope', '42501'); c.groups = a.p_groups || []; },
+    add_contacts_to_group(a) {
+      if (!myAssign().length) throw err('Administrators only', '42501');
+      if (!db.contact_groups.some((g) => g.key === a.p_group)) throw err('That group does not exist');
+      let n = 0;
+      for (const c of db.contacts) {
+        if (!(a.p_contacts || []).includes(c.id) || c.deleted_at || !wardOk(c.ward_id)) continue;
+        const has = (c.groups || []).includes(a.p_group);
+        if (a.p_remove && has) { c.groups = c.groups.filter((k) => k !== a.p_group); n++; }
+        else if (!a.p_remove && !has) { c.groups = [...(c.groups || []), a.p_group]; n++; }
+      }
+      return n;
+    },
     cancel_sms_campaign(a) {
       const c = db.sms_campaigns.find((x) => x.id === a.p_campaign);
       if (!c || !(c.created_by === me || isNat())) throw err('Campaign not found', '42501');
