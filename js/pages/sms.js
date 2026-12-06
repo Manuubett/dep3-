@@ -64,11 +64,33 @@ export async function contactsPage() {
   const PAGE = 25;
   const toggle = (c) => (e) => { e.stopPropagation(); const out = c.consent_status !== 'opted_out';
     withBusy(e.currentTarget, async () => { await rpc('set_contact_opt_out', { p_contact: c.id, p_opted_out: out }); toast(out ? `${c.full_name} will not receive messages.` : `${c.full_name} can receive messages again.`, 'success'); render(); }); };
+  /* tick people (e.g. everyone who came to a meeting) and add them to a group in one go */
+  const sel = new Map(); const boxes = new Map(); let shown = [];
+  const bar = h('div', { class: 'selbar', role: 'status' });
+  const drawBar = () => { const n = sel.size; bar.classList.toggle('on', n > 0);
+    bar.replaceChildren(...(n
+      ? [h('b', `${n} selected`), h('button', { class: 'btn small primary', type: 'button', onclick: () => bulkDialog(false) }, 'Add to group'), h('button', { class: 'btn small', type: 'button', onclick: () => bulkDialog(true) }, 'Remove from group'),
+         h('button', { class: 'btn small', type: 'button', onclick: () => { sel.clear(); boxes.forEach((cb) => { cb.checked = false; }); drawBar(); } }, 'Clear')]
+      : [h('span', { class: 'hint' }, 'Search, then tick people to add them to a group, for example everyone at a meeting.')]),
+      h('button', { class: 'btn small', type: 'button', onclick: () => { shown.forEach((c) => { sel.set(c.id, c.full_name); const cb = boxes.get(c.id); if (cb) cb.checked = true; }); drawBar(); } }, 'Select this page')); };
+  function bulkDialog(remove) {
+    const g = select([{ value: '', label: 'Choose a group' }, ...groups.map((x) => ({ value: x.key, label: x.name })), ...(remove ? [] : [{ value: '__new', label: '+ New group…' }])], '', { 'aria-label': 'Group' });
+    g.addEventListener('change', async () => { if (g.value !== '__new') return; g.value = ''; const k = await newGroup(); if (!k) return;
+      const fresh = (await loadGroups()).find((x) => x.key === k); if (fresh) { groups.push(fresh); gmap[k] = fresh.name; g.insertBefore(h('option', { value: k }, fresh.name), g.lastElementChild); g.value = k; } });
+    const ok = h('button', { class: 'btn primary', type: 'button' }, remove ? 'Remove from group' : 'Add to group');
+    const dlg = openModal({ title: `${remove ? 'Remove' : 'Add'} ${sel.size} ${sel.size === 1 ? 'person' : 'people'} ${remove ? 'from' : 'to'} a group`, body: [h('p', { class: 'hint' }, remove ? 'They stay in your contacts. Only the group is removed.' : 'Then choose this group when you send an SMS, for example to thank them at the end of the meeting.'), field('Group', g)], actions: [h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'), ok] });
+    ok.onclick = () => withBusy(ok, async () => {
+      if (!g.value) throw new Error('Choose a group.');
+      const n = await rpc('add_contacts_to_group', { p_contacts: [...sel.keys()], p_group: g.value, p_remove: remove });
+      const total = sel.size; const name = gmap[g.value] || g.value; dlg.close();
+      toast(remove ? `${n} removed from “${name}”.` : `${n} added to “${name}”${n < total ? ` (${total - n} were already in it)` : ''}.`, 'success'); render(); });
+  }
+  drawBar();
   const head = pageHeader('Contacts', 'People you can message. Each belongs to a ward.', [
     h('button', { class: 'btn', type: 'button', onclick: async () => { if (await newGroup()) render(); } }, 'New group'),
     h('button', { class: 'btn', type: 'button', onclick: () => importDialog(wards, groups) }, 'Import from Excel'),
     h('button', { class: 'btn primary', type: 'button', onclick: () => addDialog(wards, groups) }, 'Add contact')]);
-  return h('div', head, listView({
+  return h('div', head, bar, listView({
     controls: [search, ward, group, status],
     fetchPage: async (page) => {
       let q = sb.from('contacts').select('*, ward:organizational_units!ward_id(name)', { count: 'exact' }).order('full_name').range((page - 1) * PAGE, page * PAGE - 1);
@@ -77,12 +99,14 @@ export async function contactsPage() {
       if (group.value) q = q.overlaps('groups', [group.value]);
       const t = search.value.trim();
       if (t) { const digits = t.replace(/\D/g, ''); q = digits.length >= 4 && digits.length === t.replace(/[\s+]/g, '').length ? q.ilike('phone', `%${digits.slice(-9)}%`) : q.ilike('full_name', `%${t}%`); }
-      const { data, count } = await run(q); return { rows: data, total: count };
+      const { data, count } = await run(q); shown = data; boxes.clear(); return { rows: data, total: count };
     },
-    headers: ['Name', 'Phone', 'Ward', 'Groups', 'Polling station', 'Messages', { label: '', right: true }],
-    toRow: (c) => ({ cells: [h('b', c.full_name), showPhone(c.phone), c.ward?.name || '—', h('div', { class: 'chips static' }, (c.groups || []).map((k) => h('span', { class: 'tag' }, gmap[k] || k))), c.polling_station || '—', consentBadge(c.consent_status),
+    headers: [{ label: 'Pick' }, 'Name', 'Phone', 'Ward', 'Groups', 'Polling station', 'Messages', { label: '', right: true }],
+    toRow: (c) => { const cb = h('input', { type: 'checkbox', 'aria-label': `Select ${c.full_name}` }); cb.checked = sel.has(c.id); boxes.set(c.id, cb);
+      cb.addEventListener('click', (e) => { e.stopPropagation(); if (cb.checked) sel.set(c.id, c.full_name); else sel.delete(c.id); drawBar(); });
+      return { cells: [cb, h('b', c.full_name), showPhone(c.phone), c.ward?.name || '—', h('div', { class: 'chips static' }, (c.groups || []).map((k) => h('span', { class: 'tag' }, gmap[k] || k))), c.polling_station || '—', consentBadge(c.consent_status),
       h('div', { class: 'actions end' }, h('button', { class: 'btn small', type: 'button', onclick: (e) => { e.stopPropagation(); groupsDialog(c, groups); } }, 'Groups'), !c.ward_id ? h('button', { class: 'btn small', type: 'button', onclick: (e) => { e.stopPropagation(); wardDialog(c, wards); } }, 'Set ward') : null,
-        h('button', { class: 'btn small', type: 'button', onclick: toggle(c) }, c.consent_status === 'opted_out' ? 'Allow messages' : 'Stop messages'))] }),
+        h('button', { class: 'btn small', type: 'button', onclick: toggle(c) }, c.consent_status === 'opted_out' ? 'Allow messages' : 'Stop messages'))] }; },
     empty: ['No contacts yet', 'Add one, or import your Excel list.'],
   }));
 }
