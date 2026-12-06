@@ -33,7 +33,10 @@ export async function sendCampaign(admin: SupabaseClient, campaignId: string) {
     let recipients: { number: string; statusCode: number; status: string; messageId: string }[] = [];
     try {
       const res = await fetch(endpoint, { method: "POST", headers: { apiKey: key, Accept: "application/json", "Content-Type": "application/x-www-form-urlencoded" }, body: form });
-      const body = await res.json();
+      const raw = await res.text();
+      let body: any = null;
+      try { body = JSON.parse(raw); } catch { /* provider sent plain text, e.g. an authentication error */ }
+      if (!body) throw new Error(`SMS provider said: ${raw.slice(0, 150)}`);
       recipients = body?.SMSMessageData?.Recipients ?? [];
       if (!res.ok && !recipients.length) throw new Error(body?.SMSMessageData?.Message ?? `Provider error ${res.status}`);
     } catch (e) {
