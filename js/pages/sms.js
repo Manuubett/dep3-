@@ -1,5 +1,7 @@
 import { sb, run, rpc } from '../supabase.js';
-import { state, isNational } from '../state.js';
+import { state } from '../state.js';
+/* national scope for contacts and SMS: any national role. The database decides what each access level may do. */
+const isNational = () => state.roles.some((r) => r.role === 'national_admin');
 import { navigate, render } from '../router.js';
 import { getNational, loadChildren, childType, typeLabel } from '../units.js';
 import { h, card, field, promptDialog, pageHeader, fmtDate, fmtDateTime, toast, withBusy, confirmDialog, openModal, emptyState, select, tableOf, spinner, errorPanel, debounce } from '../ui.js';
@@ -238,7 +240,7 @@ async function audiencePicker(onChange) {
   function cut(depth) { while (holders.length > depth) holders.pop().remove(); }
   async function level(units, parent, depth) {
     const label = typeLabel(units[0]?.unit_type || childType(parent?.unit_type));
-    const sel = select([...(parent ? [{ value: '', label: `All of ${parent.name === 'Devolution Empowerment Party - National' ? 'the party' : parent.name}` }] : []), ...units.map((u) => ({ value: u.id, label: u.name }))], parent ? '' : units[0].id);
+    const sel = select([...(parent ? [{ value: '', label: `All of ${parent.unit_type === 'national' ? 'the party' : parent.name}` }] : []), ...units.map((u) => ({ value: u.id, label: u.name }))], parent ? '' : units[0].id);
     const wrap = h('div', field(label, sel)); holders[depth] = wrap; el.append(wrap);
     const choose = async () => {
       cut(depth + 1);
