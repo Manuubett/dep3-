@@ -119,13 +119,14 @@ async function inviteDialog() {
   roleSel.addEventListener('change', drawPicker); await drawPicker();
   const send = h('button', { class: 'btn primary', type: 'button' }, 'Send invitation');
   const out = h('div');
-  const dlg = openModal({ title: 'Invite an administrator', body: [field('Email', email), field('Level', roleSel), slot, field('What they can do', accessSel), accessHelp, out, h('p', { class: 'hint' }, 'They get an email with a private link. It works once, for this email only, and expires in 7 days.')],
+  const dlg = openModal({ title: 'Invite an administrator', body: [field('Email', email), field('Level', roleSel), slot, field('What they can do', accessSel), accessHelp, out, h('p', { class: 'hint' }, 'They get a private link by email, or you copy it and send it yourself if email is not set up. It works once, for this email only, and expires in 7 days.')],
     actions: [h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close'), send] });
   send.onclick = () => withBusy(send, async () => {
     if (!email.value.trim() || !unitId) { toast('Enter an email and choose the unit.', 'error'); return; }
     const { data, error } = await sb.functions.invoke('create-admin-invitation', { body: { email: email.value.trim(), role: roleSel.value, unit_id: unitId, access: accessSel.value } });
     if (error) { let msg = error.message; try { const j = await error.context.json(); msg = j.error || msg; } catch { /* keep generic message */ } throw new Error(msg); }
-    if (data?.demo_link) { out.replaceChildren(callout('ok', h('b', 'Invitation created. '), 'Demo mode sends no email. Open this link after signing up with that address:', h('div', { class: 'gap' }), h('input', { readonly: true, value: data.demo_link, onfocus: (e) => e.target.select() }))); send.remove(); }
+    const link = data?.demo_link || data?.link;
+    if (link) { out.replaceChildren(callout('ok', h('b', 'Invitation created. '), data?.demo_link ? 'Demo mode sends no email. Open this link after signing up with that address:' : `No email was sent. Copy this private link and send it to ${email.value.trim()} yourself, for example on WhatsApp. It works once, only for that email address.`, h('div', { class: 'gap' }), h('input', { readonly: true, value: link, onfocus: (e) => e.target.select() }), h('div', { class: 'gap' }), h('button', { class: 'btn small', type: 'button', onclick: async (e) => { try { await navigator.clipboard.writeText(link); e.target.textContent = 'Copied'; } catch { /* the field above can be selected by hand */ } } }, 'Copy link'))); send.remove(); render(); }
     else { toast(`Invitation sent to ${email.value.trim()}.`, 'success'); dlg.close(); render(); }
   });
 }
