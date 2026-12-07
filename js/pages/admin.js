@@ -1,5 +1,5 @@
 import { sb, run, rpc } from '../supabase.js';
-import { state, ROLE_LABEL, ROLE_LEVEL, isNational } from '../state.js';
+import { state, ROLE_LABEL, ROLE_LEVEL, ACCESS_LABEL, ACCESS_HELP, isNational } from '../state.js';
 import { navigate, render } from '../router.js';
 import { getNational, getUnit, loadChildren, unitChain, unitPicker, typeLabel, childType, clearUnitCache } from '../units.js';
 import { h, card, field, pageHeader, badge, fmtDate, fmtDateTime, applicantLabel, toast, withBusy, confirmDialog, promptDialog, openModal,
@@ -51,7 +51,7 @@ export function applicationsPage() {
       if (q.value.trim()) qb = qb.ilike('application_number', `%${q.value.trim()}%`);
       const { data, count } = await run(qb); return { rows: data, total: count };
     },
-    headers: ['Applicant', 'Number', 'Type', 'Branch', 'Status', 'Stage', 'Submitted'],
+    headers: ['Applicant', 'Number', 'Type', 'Ward', 'Status', 'Stage', 'Submitted'],
     toRow: (a) => ({ cells: [h('b', applicantLabel(a)), a.application_number, typeText(a.membership_type), a.unit?.name, badgeFor(a.application_status), a.current_approval_level ? humanize(a.current_approval_level) : '—', fmtDate(a.submitted_at)] }),
     onRowClick: openApp, empty: ['No applications found', 'Try a different filter.'],
   }));
@@ -61,7 +61,7 @@ export function applicationsPage() {
 export function membershipsPage() {
   const status = select([{ value: '', label: 'All statuses' }, ...['active', 'suspended', 'expired', 'terminated'].map((s) => ({ value: s, label: humanize(s) }))], '', { 'aria-label': 'Status' });
   const nat = isNational();
-  return h('div', pageHeader('Memberships', nat ? 'Approved members. As a national administrator you can suspend, reinstate or terminate.' : 'Approved members inside your units.'), listView({
+  return h('div', pageHeader('Memberships', nat ? 'Approved members. As a Party HQ administrator you can suspend, reinstate or terminate.' : 'Approved members inside your units.'), listView({
     controls: [status],
     fetchPage: async (page) => {
       let qb = sb.from('memberships').select(`*, ${EMBED}`, { count: 'exact' }).order('approved_at', { ascending: false }).range((page - 1) * PAGE, page * PAGE - 1);
@@ -71,7 +71,7 @@ export function membershipsPage() {
     headers: ['Number', 'Member', 'Type', 'Status', 'Approved', nat ? { label: '', right: true } : 'Reason'],
     toRow: (m) => ({ cells: [h('b', m.membership_number), applicantLabel(m), typeText(m.membership_type), badgeFor(m.membership_status), fmtDate(m.approved_at),
       nat ? h('button', { class: 'btn small', type: 'button', onclick: (e) => { e.stopPropagation(); statusDialog(m); } }, 'Change status') : (m.status_reason || '—')] }),
-    onRowClick: (m) => navigate('/applications/' + m.application_id), empty: ['No memberships yet', 'Members appear here after national approval.'],
+    onRowClick: (m) => navigate('/applications/' + m.application_id), empty: ['No memberships yet', 'Members appear here after Party HQ approval.'],
   }));
 }
 function statusDialog(m) {
@@ -86,9 +86,9 @@ export async function adminsPage({ query }) {
   const head = pageHeader('Administrators', 'People who review applications and manage units, and the invitations still open.', h('button', { class: 'btn primary', type: 'button', onclick: inviteDialog }, 'Invite administrator'));
   const tabs = h('div', { class: 'tabs' }, h('a', { href: '#/admins', class: tab === 'admins' ? 'active' : null }, 'Current'), h('a', { href: '#/admins?tab=invites', class: tab === 'invites' ? 'active' : null }, 'Invitations'));
   if (tab === 'invites') {
-    const { data } = await run(sb.from('admin_invitations').select('id,email,role,status,expires_at,created_at,organizational_units(name),inviter:profiles!invited_by(full_name)').order('created_at', { ascending: false }).limit(100));
+    const { data } = await run(sb.from('admin_invitations').select('id,email,role,access,status,expires_at,created_at,organizational_units(name),inviter:profiles!invited_by(full_name)').order('created_at', { ascending: false }).limit(100));
     const st = (i) => (i.status === 'pending' && new Date(i.expires_at) < new Date() ? 'expired' : i.status);
-    return h('div', head, tabs, data.length ? tableOf(['Email', 'Role', 'Unit', 'Invited by', 'Expires', 'Status'], data.map((i) => ({ cells: [i.email, ROLE_LABEL[i.role], i.organizational_units?.name, i.inviter?.full_name || '—', fmtDate(i.expires_at), badge(st(i))] })))
+    return h('div', head, tabs, data.length ? tableOf(['Email', 'Role', 'Can do', 'Unit', 'Invited by', 'Expires', 'Status'], data.map((i) => ({ cells: [i.email, ROLE_LABEL[i.role], ACCESS_LABEL[i.access || 'full'], i.organizational_units?.name, i.inviter?.full_name || '—', fmtDate(i.expires_at), badge(st(i))] })))
       : card(null, emptyState('No invitations', 'Invite someone and they will appear here.')));
   }
   const { data } = await run(sb.from('admin_role_assignments').select('*, organizational_units(id,name,unit_type), profiles!user_id(full_name,email)').is('revoked_at', null).order('assigned_at', { ascending: false }).limit(200));
@@ -96,7 +96,7 @@ export async function adminsPage({ query }) {
     const reason = await promptDialog({ title: 'Remove this role?', label: 'Reason (optional)', confirmText: 'Remove role', danger: true }); if (reason === null) return;
     withBusy(ev.currentTarget, async () => { await rpc('revoke_admin_role', { p_assignment_id: a.id, p_reason: reason }); toast('Role removed.', 'success'); render(); });
   };
-  return h('div', head, tabs, tableOf(['Person', 'Role', 'Unit', 'Since', { label: '', right: true }], data.map((a) => ({ cells: [h('div', h('b', a.profiles?.full_name || 'Administrator'), h('div', { class: 'muted small' }, a.profiles?.email || '')), ROLE_LABEL[a.role], a.organizational_units?.name, fmtDate(a.assigned_at),
+  return h('div', head, tabs, tableOf(['Person', 'Role', 'Can do', 'Unit', 'Since', { label: '', right: true }], data.map((a) => ({ cells: [h('div', h('b', a.profiles?.full_name || 'Administrator'), h('div', { class: 'muted small' }, a.profiles?.email || '')), ROLE_LABEL[a.role], ACCESS_LABEL[a.access || 'full'], a.organizational_units?.name, fmtDate(a.assigned_at),
     a.user_id === state.user.id ? h('span', { class: 'muted small' }, 'You') : h('button', { class: 'btn small', type: 'button', onclick: revoke(a) }, 'Remove')] }))));
 }
 
@@ -108,6 +108,8 @@ async function inviteDialog() {
   if (!roles.length) return toast('Your role cannot invite other administrators.', 'error');
   const email = h('input', { type: 'email', required: true, placeholder: 'name@example.org' });
   const roleSel = select(roles.map((r) => ({ value: r, label: ROLE_LABEL[r] })), roles[0]);
+  const accessSel = select(Object.entries(ACCESS_LABEL).map(([value, label]) => ({ value, label })), 'full');
+  const accessHelp = h('p', { class: 'hint' }, ACCESS_HELP.full); accessSel.addEventListener('change', () => { accessHelp.textContent = ACCESS_HELP[accessSel.value]; });
   const slot = h('div', { class: 'stack' }); let unitId = null; let rendered = 0;
   async function drawPicker() {
     const my = ++rendered; unitId = null; const role = roleSel.value;
@@ -117,11 +119,11 @@ async function inviteDialog() {
   roleSel.addEventListener('change', drawPicker); await drawPicker();
   const send = h('button', { class: 'btn primary', type: 'button' }, 'Send invitation');
   const out = h('div');
-  const dlg = openModal({ title: 'Invite an administrator', body: [field('Email', email), field('Role', roleSel), slot, out, h('p', { class: 'hint' }, 'They get an email with a private link. It works once, for this email only, and expires in 7 days.')],
+  const dlg = openModal({ title: 'Invite an administrator', body: [field('Email', email), field('Level', roleSel), slot, field('What they can do', accessSel), accessHelp, out, h('p', { class: 'hint' }, 'They get an email with a private link. It works once, for this email only, and expires in 7 days.')],
     actions: [h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close'), send] });
   send.onclick = () => withBusy(send, async () => {
     if (!email.value.trim() || !unitId) { toast('Enter an email and choose the unit.', 'error'); return; }
-    const { data, error } = await sb.functions.invoke('create-admin-invitation', { body: { email: email.value.trim(), role: roleSel.value, unit_id: unitId } });
+    const { data, error } = await sb.functions.invoke('create-admin-invitation', { body: { email: email.value.trim(), role: roleSel.value, unit_id: unitId, access: accessSel.value } });
     if (error) { let msg = error.message; try { const j = await error.context.json(); msg = j.error || msg; } catch { /* keep generic message */ } throw new Error(msg); }
     if (data?.demo_link) { out.replaceChildren(callout('ok', h('b', 'Invitation created. '), 'Demo mode sends no email. Open this link after signing up with that address:', h('div', { class: 'gap' }), h('input', { readonly: true, value: data.demo_link, onfocus: (e) => e.target.select() }))); send.remove(); }
     else { toast(`Invitation sent to ${email.value.trim()}.`, 'success'); dlg.close(); render(); }
@@ -139,12 +141,12 @@ export async function structurePage({ params }) {
   const toggle = (u) => async (e) => { e.stopPropagation(); const to = u.status === 'active' ? 'inactive' : 'active';
     if (to === 'inactive' && !(await confirmDialog({ title: `Deactivate ${u.name}?`, message: 'People can no longer register at this unit. Existing members are not affected.', confirmText: 'Deactivate', danger: true }))) return;
     withBusy(e.currentTarget, async () => { await run(sb.from('organizational_units').update({ status: to }).eq('id', u.id)); clearUnitCache(); toast(`${u.name} ${to === 'active' ? 'activated' : 'deactivated'}.`, 'success'); render(); }); };
-  return h('div', crumbs, pageHeader(unit.unit_type === 'national' ? 'Party structure' : unit.name, unit.unit_type === 'national' ? 'Counties, constituencies, wards and branches. Applications are approved up this tree.' : `${typeLabel(unit.unit_type)} · ${unit.unit_code}`, add),
+  return h('div', crumbs, pageHeader(unit.unit_type === 'national' ? 'Party structure' : unit.name, unit.unit_type === 'national' ? 'Counties, constituencies and wards. Applications are approved up this tree, from ward to Party HQ.' : `${typeLabel(unit.unit_type)} · ${unit.unit_code}`, add),
     ct ? (kids.length ? tableOf(['Name', 'Code', 'Status', { label: '', right: true }], kids.map((u) => ({ raw: u, cells: [h('b', u.name), u.unit_code, badge(u.status),
       h('div', { class: 'actions end' }, h('button', { class: 'btn small', onclick: (e) => { e.stopPropagation(); unitDialog(u, ct, unit); } }, 'Rename'), h('button', { class: 'btn small', onclick: toggle(u) }, u.status === 'active' ? 'Deactivate' : 'Activate'))] })),
       { onRowClick: ct !== 'branch' || true ? (r) => (r.raw.unit_type !== 'branch' ? navigate('/structure/' + r.raw.id) : null) : null })
       : card(null, emptyState(`No ${typeLabel(ct).toLowerCase()} units yet`, `Add the first ${typeLabel(ct).toLowerCase()} under ${unit.name}.`)))
-      : card(null, h('p', 'Branches are the lowest level. Members register at a branch.')));
+      : card(null, h('p', 'Wards are where members register. Branches are optional and not used for approvals.')));
 }
 function unitDialog(u, type, parent) {
   const name = h('input', { required: true, value: u?.name || '' }); const code = h('input', { required: true, value: u?.unit_code || '', disabled: !!u, placeholder: 'e.g. BR-0123' });
