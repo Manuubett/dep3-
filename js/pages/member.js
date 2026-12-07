@@ -62,7 +62,7 @@ export async function dashboardPage() {
 
 function applyChoices() {
   return h('div', { class: 'grid two' },
-    h('a', { class: 'choice', href: '#/apply/individual' }, h('h3', 'Join as an individual'), h('p', 'For one person. You will need your branch and a copy of your ID.'), h('span', { class: 'btn primary' }, 'Start application')),
+    h('a', { class: 'choice', href: '#/apply/individual' }, h('h3', 'Join as an individual'), h('p', 'For one person. You will need your ward and a copy of your ID.'), h('span', { class: 'btn primary' }, 'Start application')),
     h('a', { class: 'choice', href: '#/apply/organization' }, h('h3', 'Register an organisation'), h('p', 'For groups, associations and companies. A representative applies on its behalf.'), h('span', { class: 'btn' }, 'Start application')));
 }
 
@@ -82,7 +82,7 @@ export async function applyFormPage({ params }) {
   const m = state.member;
   const initialPath = m ? (await unitChain(m.registration_unit_id)).slice(1).map((u) => u.id) : [];
   let unitId = null;
-  const picker = unitPicker({ options: counties, targetType: 'branch', initialPath, onChange: (v) => { unitId = v; } });
+  const picker = unitPicker({ options: counties, targetType: 'ward', initialPath, onChange: (v) => { unitId = v; } });
   await picker.ready;
 
   const fullName = (state.profile?.full_name || '').split(' ');
@@ -94,10 +94,10 @@ export async function applyFormPage({ params }) {
     email: h('input', { required: true, type: 'email', value: m?.email ?? state.profile?.email ?? '', autocomplete: 'email' }),
   };
   const personal = [field('First name', f.first), field('Middle name (optional)', f.middle), field('Last name', f.last), field('Phone number', f.phone), field('Email', f.email)];
-  const branch = h('fieldset', { class: 'full' }, h('legend', 'Your branch'), h('p', { class: 'hint' }, 'Pick where you live or want to be active. Your application is first reviewed by this branch.'), h('div', { class: 'form-grid' }, picker.el));
+  const branch = h('fieldset', { class: 'full' }, h('legend', 'Your ward'), h('p', { class: 'hint' }, 'Pick where you live or want to be active. Your application is first reviewed by this ward.'), h('div', { class: 'form-grid' }, picker.el));
   const btn = h('button', { class: 'btn primary', type: 'submit' }, 'Save and continue');
   const personalArgs = () => ({ p_first_name: f.first.value, p_middle_name: f.middle.value, p_last_name: f.last.value, p_phone_number: f.phone.value, p_email: f.email.value, p_registration_unit_id: unitId });
-  const need = () => { if (!unitId) { toast('Choose your branch all the way down to the branch.', 'error'); return false; } return true; };
+  const need = () => { if (!unitId) { toast('Choose your county, constituency and ward.', 'error'); return false; } return true; };
 
   let body; let submit;
   if (kind === 'individual') {
@@ -140,7 +140,7 @@ export async function applicationDetailPage({ params }) {
   const again = () => render();
 
   if (mine && app.application_status === 'draft') {
-    const b = h('button', { class: 'btn primary', type: 'button', onclick: () => withBusy(b, async () => { await rpc('submit_application', { p_application_id: id }); toast('Submitted for branch review.', 'success'); again(); }) }, 'Submit for review');
+    const b = h('button', { class: 'btn primary', type: 'button', onclick: () => withBusy(b, async () => { await rpc('submit_application', { p_application_id: id }); toast('Submitted for ward review.', 'success'); again(); }) }, 'Submit for review');
     actions.push(b);
   }
   if (mine && OPEN.includes(app.application_status)) {
@@ -171,7 +171,7 @@ export async function applicationDetailPage({ params }) {
     ? kv([['Name', personName(app.individual_members)], ['Phone', app.individual_members.phone_number], ['Email', app.individual_members.email]])
     : kv([['Organisation', subject.organization_name], ['Type', subject.organization_type], ['Registration number', subject.registration_number], ['Email', subject.email], ['Phone', subject.phone_number], ['Postal address', subject.postal_address], ['Physical address', subject.physical_address]]);
   nodes.push(h('div', { class: 'grid two' }, card('Applicant', details),
-    card('Application', kv([['Branch', unitPathLabel(chain)], ['Started', fmtDate(app.created_at)], ['Submitted', fmtDateTime(app.submitted_at)], ['Decided', fmtDateTime(app.decided_at)]]))));
+    card('Application', kv([['Ward', unitPathLabel(chain)], ['Started', fmtDate(app.created_at)], ['Submitted', fmtDateTime(app.submitted_at)], ['Decided', fmtDateTime(app.decided_at)]]))));
 
   nodes.push(documentsCard(app, docs.data, mine));
   if (app.organization_id) nodes.push(repsCard(app, reps.data, mine));
