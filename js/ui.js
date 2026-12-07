@@ -51,7 +51,7 @@ export function h(tag, attrs, ...kids) {
 }
 
 /* ---------- formatting ---------- */
-export const humanize = (s) => (s ? String(s).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : '');
+export const humanize = (s) => (s === 'national' ? 'Party HQ' : s ? String(s).replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()) : '');
 export const fmtDate = (d) => (d ? new Date(d).toLocaleDateString('en-KE', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
 export const fmtDateTime = (d) => (d ? new Date(d).toLocaleString('en-KE', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—');
 export const badge = (status) => h('span', { class: 'badge b-' + status }, humanize(status));
