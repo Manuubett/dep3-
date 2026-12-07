@@ -1,6 +1,6 @@
 // In-memory fake of the Supabase client, mirroring the DEP-PMS schema, its RLS rules and RPC functions.
 // DEMO ONLY. Data resets on reload. Never used when real Supabase keys are configured.
-const LEVELS = ['branch', 'ward', 'constituency', 'county', 'national'];
+const LEVELS = ['ward', 'constituency', 'county', 'national'];
 const ROLE_LEVEL = { branch_admin: 'branch', ward_admin: 'ward', constituency_admin: 'constituency', county_admin: 'county', national_admin: 'national' };
 const INVITE = { national_admin: ['national_admin', 'county_admin'], county_admin: ['constituency_admin'], constituency_admin: ['ward_admin'], ward_admin: ['branch_admin'] };
 let n = 0;
@@ -11,7 +11,7 @@ const err = (message, code) => Object.assign(new Error(message), { code });
 function seed() {
   const U = [];
   const unit = (key, name, unit_type, parent, code) => { const u = { id: key, name, unit_type, parent_unit_id: parent, unit_code: code, status: 'active', created_at: ago(90) }; U.push(u); return u; };
-  unit('nat', 'Devolution Empowerment Party - National', 'national', null, 'NAT');
+  unit('nat', 'Devolution Empowerment Party - HQ', 'national', null, 'NAT');
   unit('c-nbi', 'Nairobi', 'county', 'nat', 'CTY-047'); unit('c-ksm', 'Kisumu', 'county', 'nat', 'CTY-042'); unit('c-msa', 'Mombasa', 'county', 'nat', 'CTY-001');
   unit('s-wst', 'Westlands', 'constituency', 'c-nbi', 'CST-274'); unit('s-ksr', 'Kasarani', 'constituency', 'c-nbi', 'CST-280'); unit('s-ksc', 'Kisumu Central', 'constituency', 'c-ksm', 'CST-203');
   unit('w-prk', 'Parklands/Highridge', 'ward', 's-wst', 'WRD-1357'); unit('w-ktr', 'Kitisuru', 'ward', 's-wst', 'WRD-1358'); unit('w-mwk', 'Mwiki', 'ward', 's-ksr', 'WRD-1380'); unit('w-mlm', 'Milimani', 'ward', 's-ksc', 'WRD-1110');
@@ -25,19 +25,21 @@ function seed() {
     ['a-br', 'Hassan Abdi', 'branch.admin@example.org', '0700 000 001'], ['a-wd', 'Lucy Wekesa', 'ward.admin@example.org', '0700 000 002'],
     ['a-cs', 'Daniel Odhiambo', 'constituency.admin@example.org', '0700 000 003'], ['a-ct', 'Mercy Chebet', 'county.admin@example.org', '0700 000 004'],
     ['a-nt', 'Dr. Joseph Mwangi', 'national.admin@example.org', '0700 000 005'],
+    ['a-sec', 'Esther Muthoni', 'secretary@example.org', '0700 000 006'], ['a-com', 'Kevin Mwenda', 'communication@example.org', '0700 000 007'],
   ].map(([i, full_name, email, phone_number]) => ({ id: i, full_name, email, phone_number, account_status: 'active', created_at: ago(60), updated_at: ago(60) }));
 
-  const A = [['a-br', 'branch_admin', 'b-prc'], ['a-wd', 'ward_admin', 'w-prk'], ['a-cs', 'constituency_admin', 's-wst'], ['a-ct', 'county_admin', 'c-nbi'], ['a-nt', 'national_admin', 'nat']]
-    .map(([user_id, role, organizational_unit_id]) => ({ id: id('asg'), user_id, role, organizational_unit_id, assigned_by: 'a-nt', assigned_at: ago(50), revoked_at: null, revoked_by: null, revoke_reason: null }));
+  const A = [['a-br', 'branch_admin', 'w-prk'], ['a-wd', 'ward_admin', 'w-prk'], ['a-cs', 'constituency_admin', 's-wst'], ['a-ct', 'county_admin', 'c-nbi'], ['a-nt', 'national_admin', 'nat'],
+    ['a-sec', 'ward_admin', 'w-prk', 'secretary'], ['a-com', 'ward_admin', 'w-prk', 'communication']]
+    .map(([user_id, role, organizational_unit_id, access = 'full']) => ({ id: id('asg'), user_id, role, organizational_unit_id, access, assigned_by: 'a-nt', assigned_at: ago(50), revoked_at: null, revoked_by: null, revoke_reason: null }));
 
-  const M = [['m-wan', 'u-wan', 'Wanjiru', null, 'Kamau', 'b-prc'], ['m-bri', 'u-bri', 'Brian', 'Otieno', 'Mutua', 'b-agk'], ['m-pet', 'u-pet', 'Peter', null, 'Njoroge', 'b-prc'],
-    ['m-gra', 'u-gra', 'Grace', 'Atieno', 'Achieng', 'b-mlm'], ['m-sam', 'u-sam', 'Samuel', null, 'Kiprop', 'b-ktm'], ['m-kyn', 'u-kyn', 'Faith', null, 'Wambui', 'b-prc']]
+  const M = [['m-wan', 'u-wan', 'Wanjiru', null, 'Kamau', 'w-prk'], ['m-bri', 'u-bri', 'Brian', 'Otieno', 'Mutua', 'w-prk'], ['m-pet', 'u-pet', 'Peter', null, 'Njoroge', 'w-prk'],
+    ['m-gra', 'u-gra', 'Grace', 'Atieno', 'Achieng', 'w-mlm'], ['m-sam', 'u-sam', 'Samuel', null, 'Kiprop', 'w-ktr'], ['m-kyn', 'u-kyn', 'Faith', null, 'Wambui', 'w-prk']]
     .map(([i, profile_id, first_name, middle_name, last_name, registration_unit_id]) => {
       const p = P.find((x) => x.id === profile_id);
       return { id: i, profile_id, first_name, middle_name, last_name, phone_number: p.phone_number, email: p.email, registration_unit_id, deleted_at: null, created_at: ago(40) };
     }).filter((m) => m.id !== 'm-bri'); // Brian is a brand-new sign-up with no member record yet
 
-  const O = [{ id: 'o-kyn', organization_name: 'Kilimani Youth Network', organization_type: 'Community-based organisation', registration_number: 'CBO/2021/0457', postal_address: 'P.O. Box 1180-00100, Nairobi', physical_address: 'Argwings Kodhek Rd, Nairobi', email: 'info@kilimaniyouth.example.org', phone_number: '0720 111 222', registration_unit_id: 'b-prc', deleted_at: null, created_at: ago(5) }];
+  const O = [{ id: 'o-kyn', organization_name: 'Kilimani Youth Network', organization_type: 'Community-based organisation', registration_number: 'CBO/2021/0457', postal_address: 'P.O. Box 1180-00100, Nairobi', physical_address: 'Argwings Kodhek Rd, Nairobi', email: 'info@kilimaniyouth.example.org', phone_number: '0720 111 222', registration_unit_id: 'w-prk', deleted_at: null, created_at: ago(5) }];
   const R = [{ id: 'r-1', organization_id: 'o-kyn', individual_member_id: 'm-kyn', representative_role: 'Chairperson', is_primary: true, authorization_document_id: null, authorization_status: 'pending', created_at: ago(5) }];
 
   let appNo = 0;
@@ -47,34 +49,33 @@ function seed() {
     current_approval_level: level, application_status: status, resubmitted_from_application_id: null, submitted_at: sub, decided_at: dec, created_at: sub || ago(1), updated_at: sub || ago(1),
   });
   const APPS = [
-    app('ap-wan', 'u-wan', 'individual', 'm-wan', 'b-prc', 'under_review', 'ward', ago(6), null),
-    app('ap-pet', 'u-pet', 'individual', 'm-pet', 'b-prc', 'submitted', 'branch', ago(1, 3), null),
-    app('ap-gra', 'u-gra', 'individual', 'm-gra', 'b-mlm', 'approved', null, ago(30), ago(21)),
-    app('ap-sam', 'u-sam', 'individual', 'm-sam', 'b-ktm', 'rejected', null, ago(14), ago(10)),
-    app('ap-kyn', 'u-kyn', 'organization', 'o-kyn', 'b-prc', 'submitted', 'branch', ago(2), null),
+    app('ap-wan', 'u-wan', 'individual', 'm-wan', 'w-prk', 'under_review', 'ward', ago(6), null),
+    app('ap-pet', 'u-pet', 'individual', 'm-pet', 'w-prk', 'submitted', 'ward', ago(1, 3), null),
+    app('ap-gra', 'u-gra', 'individual', 'm-gra', 'w-mlm', 'approved', null, ago(30), ago(21)),
+    app('ap-sam', 'u-sam', 'individual', 'm-sam', 'w-ktr', 'rejected', null, ago(14), ago(10)),
+    app('ap-kyn', 'u-kyn', 'organization', 'o-kyn', 'w-prk', 'submitted', 'ward', ago(2), null),
   ];
   const ap = (application_id, approval_level, organizational_unit_id, reviewer_user_id, decision, comments, d) => ({ id: id('apr'), application_id, approval_level, organizational_unit_id, reviewer_user_id, decision, comments, decided_at: decision === 'pending' ? null : d, created_at: d || ago(1) });
   const APPR = [
-    ap('ap-wan', 'branch', 'b-prc', 'a-br', 'approved', 'Known to the branch. Verified in person.', ago(5)), ap('ap-wan', 'ward', 'w-prk', null, 'pending', null, ago(5)),
-    ap('ap-pet', 'branch', 'b-prc', null, 'pending', null, ago(1, 3)),
-    ap('ap-gra', 'branch', 'b-mlm', 'a-br', 'approved', null, ago(29)), ap('ap-gra', 'ward', 'w-mlm', 'a-wd', 'approved', null, ago(27)), ap('ap-gra', 'constituency', 's-ksc', 'a-cs', 'approved', null, ago(25)),
+    ap('ap-wan', 'ward', 'w-prk', null, 'pending', null, ago(5)),
+    ap('ap-pet', 'ward', 'w-prk', null, 'pending', null, ago(1, 3)),
+    ap('ap-gra', 'ward', 'w-mlm', 'a-wd', 'approved', null, ago(27)), ap('ap-gra', 'constituency', 's-ksc', 'a-cs', 'approved', null, ago(25)),
     ap('ap-gra', 'county', 'c-ksm', 'a-ct', 'approved', null, ago(23)), ap('ap-gra', 'national', 'nat', 'a-nt', 'approved', 'Welcome to the party.', ago(21)),
-    ap('ap-sam', 'branch', 'b-ktm', 'a-br', 'approved', null, ago(13)), ap('ap-sam', 'ward', 'w-ktr', 'a-wd', 'rejected', 'Supporting documents do not match the details given. Please resubmit with a clear copy of your ID.', ago(10)),
-    ap('ap-kyn', 'branch', 'b-prc', null, 'pending', null, ago(2)),
+    ap('ap-sam', 'ward', 'w-ktr', 'a-wd', 'rejected', 'Supporting documents do not match the details given. Please resubmit with a clear copy of your ID.', ago(10)),
+    ap('ap-kyn', 'ward', 'w-prk', null, 'pending', null, ago(2)),
   ];
   const MS = [{ id: 'ms-1', membership_number: 'DEP-2026-000001', membership_type: 'individual', individual_member_id: 'm-gra', organization_id: null, application_id: 'ap-gra', membership_status: 'active', status_reason: null, approved_at: ago(21), expiry_date: null, created_at: ago(21), updated_at: ago(21) }];
   const DOCS = [{ id: 'd-1', application_id: 'ap-wan', individual_member_id: null, organization_id: null, document_type: 'National ID (front and back)', storage_bucket: 'dep-documents', storage_path: 'u-wan/ap-wan/id.pdf', original_filename: 'national-id.pdf', mime_type: 'application/pdf', size_bytes: 482113, uploaded_by: 'u-wan', uploaded_at: ago(6), deleted_at: null }];
   const NOTES = [
-    ['u-wan', 'application_progress', 'Application progressed', 'Your application APP-2026-000001 passed the branch level and moved to ward review.', 'ap-wan', ago(5), null],
-    ['u-wan', 'application_submitted', 'Application submitted', 'Your application APP-2026-000001 was submitted for branch review.', 'ap-wan', ago(6), ago(6)],
+    ['u-wan', 'application_progress', 'Application progressed', 'Your application APP-2026-000001 is now waiting for ward review.', 'ap-wan', ago(5), null],
+    ['u-wan', 'application_submitted', 'Application submitted', 'Your application APP-2026-000001 was submitted for ward review.', 'ap-wan', ago(6), ago(6)],
   ].map(([recipient_user_id, notification_type, title, message, application_id, created_at, read_at]) => ({ id: id('nt'), recipient_user_id, notification_type, title, message, application_id, delivery_status: 'delivered', read_at, created_at }));
   const SET = [['membership_number_prefix', 'DEP', 'Prefix for membership numbers, e.g. DEP-2026-000001'], ['membership_number_padding', 6, 'Zero-padding length of the membership number counter'],
     ['membership_validity_months', 0, 'Months a membership stays valid after approval. 0 = no expiry'], ['admin_invitation_expiry_hours', 168, 'Hours before an admin invitation expires (default 7 days)'],
     ['require_documents_on_submit', false, 'If true, an application needs at least one document to be submitted']].map(([key, value, description]) => ({ key, value, description, updated_by: null, updated_at: ago(60) }));
   const PERM = Object.entries(INVITE).flatMap(([inviter_role, list]) => list.map((invitee_role) => ({ inviter_role, invitee_role })));
   PERM.push({ inviter_role: 'national_admin', invitee_role: 'national_admin' });
-  const AUD = [['a-br', 'decide_application', 'membership_applications', 'ap-wan', { level: 'branch', decision: 'approved', resulting_status: 'under_review' }, ago(5)],
-    ['u-wan', 'submit_application', 'membership_applications', 'ap-wan', { application_number: 'APP-2026-000001' }, ago(6)], ['a-nt', 'decide_application', 'membership_applications', 'ap-gra', { level: 'national', decision: 'approved', resulting_status: 'approved' }, ago(21)]]
+  const AUD = [['u-wan', 'submit_application', 'membership_applications', 'ap-wan', { application_number: 'APP-2026-000001' }, ago(6)], ['a-nt', 'decide_application', 'membership_applications', 'ap-gra', { level: 'national', decision: 'approved', resulting_status: 'approved' }, ago(21)]]
     .map(([actor_user_id, action, target_table, target_id, metadata, created_at], i) => ({ id: i + 1, actor_user_id, action, target_table, target_id, metadata, request_context: { ip: '197.232.0.14', user_agent: 'Demo' }, created_at }));
   const people = [['Purity Njiru','0725346292','w-prk','Parklands Primary'],['Sarah Njeru','0725707599','w-prk','Highridge Social Hall'],['Judy Maitha','0758356821','w-prk','Highridge Social Hall'],['Bernice Kariuki','0717152041','w-prk','Parklands Primary'],
     ['Jane Karimi','0724173306','w-ktr','Kitisuru Chief Camp'],['Narasy Kathuri','0710223084','w-ktr','Kitisuru Chief Camp'],['Lawrence Nguku','0790237332','w-ktr','Rianguu Primary'],['Sabastian Kithu','0768454033','w-mwk','St Joseph'],
@@ -89,11 +90,12 @@ function seed() {
 export const DEMO_PERSONAS = [
   { email: 'wanjiru.kamau@example.org', name: 'Wanjiru Kamau', role: 'Member · application at ward review' },
   { email: 'brian.mutua@example.org', name: 'Brian Mutua', role: 'New applicant · nothing submitted yet' },
-  { email: 'branch.admin@example.org', name: 'Hassan Abdi', role: 'Branch administrator · Parklands Central' },
   { email: 'ward.admin@example.org', name: 'Lucy Wekesa', role: 'Ward administrator · Parklands/Highridge' },
   { email: 'constituency.admin@example.org', name: 'Daniel Odhiambo', role: 'Constituency administrator · Westlands' },
   { email: 'county.admin@example.org', name: 'Mercy Chebet', role: 'County administrator · Nairobi' },
-  { email: 'national.admin@example.org', name: 'Dr. Joseph Mwangi', role: 'National administrator' },
+  { email: 'national.admin@example.org', name: 'Dr. Joseph Mwangi', role: 'Party HQ administrator' },
+  { email: 'secretary@example.org', name: 'Esther Muthoni', role: 'Secretary · Parklands/Highridge' },
+  { email: 'communication@example.org', name: 'Kevin Mwenda', role: 'Communication team · Parklands/Highridge' },
 ];
 
 // Relationships used by embedded selects (many-to-one only).
@@ -130,12 +132,19 @@ export function createDemoClient() {
   const profile = (i) => db.profiles.find((p) => p.id === i);
   const assignmentsOf = (u) => db.admin_role_assignments.filter((a) => a.user_id === u && !a.revoked_at && profile(u)?.account_status === 'active');
   const myAssign = () => (me ? assignmentsOf(me) : []);
-  const isNat = () => myAssign().some((a) => a.role === 'national_admin');
+  /* access levels (mirror access_allows / has_duty / can_access_unit_for in SQL) */
+  const ALLOW = { review: ['full', 'secretary'], contacts: ['full', 'secretary', 'communication'], sms: ['full', 'communication'], manage_admins: ['full'] };
+  const allows = (a, d) => (ALLOW[d] || []).includes(a.access || 'full');
+  const duty = (d) => myAssign().filter((a) => allows(a, d));
+  const canFor = (unit, d) => duty(d).some((a) => within(unit, a.organizational_unit_id));
+  const isNatFor = (d) => duty(d).some((a) => a.role === 'national_admin');
+  const isNat = () => isNatFor('manage_admins');
   const canAccess = (unit) => myAssign().some((a) => within(unit, a.organizational_unit_id));
-  const appVisible = (a) => a.applicant_user_id === me || canAccess(a.registration_unit_id);
-  const memberVisible = (m) => m.profile_id === me || canAccess(m.registration_unit_id)
+  const canReview = (unit) => canFor(unit, 'review');
+  const appVisible = (a) => a.applicant_user_id === me || canReview(a.registration_unit_id);
+  const memberVisible = (m) => m.profile_id === me || canReview(m.registration_unit_id)
     || db.organization_representatives.some((r) => r.individual_member_id === m.id && orgVisible(db.organizations.find((o) => o.id === r.organization_id)));
-  const orgVisible = (o) => !!o && (canAccess(o.registration_unit_id) || db.organization_representatives.some((r) => r.organization_id === o.id && db.individual_members.find((m) => m.id === r.individual_member_id)?.profile_id === me && ['pending', 'authorized'].includes(r.authorization_status)));
+  const orgVisible = (o) => !!o && (canReview(o.registration_unit_id) || db.organization_representatives.some((r) => r.organization_id === o.id && db.individual_members.find((m) => m.id === r.individual_member_id)?.profile_id === me && ['pending', 'authorized'].includes(r.authorization_status)));
   const appById = (i) => db.membership_applications.find((a) => a.id === i);
   const visible = {
     profiles: (r) => r.id === me || isNat(), system_settings: () => isNat(), organizational_units: () => !!me,
@@ -146,9 +155,9 @@ export function createDemoClient() {
     membership_applications: appVisible, membership_approvals: (r) => appVisible(appById(r.application_id)), memberships: (r) => appVisible(appById(r.application_id)),
     documents: (r) => r.uploaded_by === me || (r.application_id && appVisible(appById(r.application_id))),
     notifications: (r) => r.recipient_user_id === me, audit_logs: () => isNat(),
-    contact_groups: () => myAssign().length > 0,
-    contacts: (r) => !r.deleted_at && myAssign().length > 0 && (r.ward_id ? canAccess(r.ward_id) : isNat()),
-    sms_campaigns: (r) => r.created_by === me || isNat(), sms_messages: (r) => { const c = db.sms_campaigns.find((x) => x.id === r.campaign_id); return !!c && (c.created_by === me || isNat()); },
+    contact_groups: () => duty('contacts').length > 0,
+    contacts: (r) => !r.deleted_at && duty('contacts').length > 0 && (r.ward_id ? canFor(r.ward_id, 'contacts') : isNatFor('contacts')),
+    sms_campaigns: (r) => (r.created_by === me && duty('sms').length > 0) || isNatFor('sms'), sms_messages: (r) => { const c = db.sms_campaigns.find((x) => x.id === r.campaign_id); return !!c && ((c.created_by === me && duty('sms').length > 0) || isNatFor('sms')); },
   };
   const nameOf = (a) => { const m = db.individual_members.find((x) => x.id === a.individual_member_id); const o = db.organizations.find((x) => x.id === a.organization_id); return m ? `${m.first_name} ${m.last_name}` : o?.organization_name; };
 
@@ -158,7 +167,7 @@ export function createDemoClient() {
       decision: r.decision, comments: r.comments, decided_at: r.decided_at, created_at: r.created_at, reviewer_name: profile(r.reviewer_user_id)?.full_name ?? null })),
     v_my_review_queue: () => db.membership_applications.filter((a) => ['submitted', 'under_review'].includes(a.application_status)).flatMap((a) => {
       const ap = db.membership_approvals.find((r) => r.application_id === a.id && r.approval_level === a.current_approval_level && r.decision === 'pending');
-      if (!ap || !myAssign().some((r) => r.organizational_unit_id === ap.organizational_unit_id && r.role === `${a.current_approval_level}_admin`)) return [];
+      if (!ap || !myAssign().some((r) => r.organizational_unit_id === ap.organizational_unit_id && r.role === `${a.current_approval_level}_admin` && allows(r, 'review'))) return [];
       return [{ application_id: a.id, application_number: a.application_number, membership_type: a.membership_type, submitted_at: a.submitted_at, current_approval_level: a.current_approval_level,
         organizational_unit_id: ap.organizational_unit_id, registration_unit_id: a.registration_unit_id, applicant_name: nameOf(a) }];
     }),
@@ -175,12 +184,12 @@ export function createDemoClient() {
       need();
       if (!a.p_first_name?.trim() || !a.p_last_name?.trim() || !a.p_phone_number?.trim() || !a.p_email?.trim()) throw err('First name, last name, phone number and email are required');
       const u = unitById(a.p_registration_unit_id);
-      if (u?.unit_type !== 'branch' || u.status !== 'active') throw err('Registration unit must be an active branch');
+      if (!['ward', 'branch'].includes(u?.unit_type) || u.status !== 'active') throw err('Registration unit must be an active ward');
       let m = db.individual_members.find((x) => x.profile_id === me && !x.deleted_at);
       const vals = { first_name: a.p_first_name.trim(), middle_name: a.p_middle_name?.trim() || null, last_name: a.p_last_name.trim(), phone_number: a.p_phone_number.trim(), email: a.p_email.trim(), registration_unit_id: a.p_registration_unit_id };
       if (m) {
         if (db.membership_applications.some((x) => x.individual_member_id === m.id && ['submitted', 'under_review'].includes(x.application_status))) throw err('Details cannot be changed while an application is under review');
-        if (m.registration_unit_id !== a.p_registration_unit_id && db.memberships.some((x) => x.individual_member_id === m.id && ['active', 'suspended'].includes(x.membership_status))) throw err('Transfers between branches must be requested from an administrator');
+        if (m.registration_unit_id !== a.p_registration_unit_id && db.memberships.some((x) => x.individual_member_id === m.id && ['active', 'suspended'].includes(x.membership_status))) throw err('Transfers between wards must be requested from an administrator');
         Object.assign(m, vals);
       } else { m = { id: id('m'), profile_id: me, deleted_at: null, created_at: new Date().toISOString(), ...vals }; db.individual_members.push(m); }
       return m.id;
@@ -197,7 +206,7 @@ export function createDemoClient() {
       need();
       if (!db.individual_members.some((x) => x.profile_id === me && !x.deleted_at)) throw err('Complete your personal profile before registering an organization');
       const u = unitById(a.p_registration_unit_id);
-      if (u?.unit_type !== 'branch' || u.status !== 'active') throw err('Registration unit must be an active branch');
+      if (!['ward', 'branch'].includes(u?.unit_type) || u.status !== 'active') throw err('Registration unit must be an active ward');
       const o = { id: id('o'), organization_name: a.p_organization_name.trim(), organization_type: a.p_organization_type.trim(), registration_number: a.p_registration_number?.trim() || null, postal_address: a.p_postal_address, physical_address: a.p_physical_address, email: a.p_email.trim(), phone_number: a.p_phone_number.trim(), registration_unit_id: a.p_registration_unit_id, deleted_at: null, created_at: new Date().toISOString() };
       if (o.registration_number && db.organizations.some((x) => x.registration_number?.toLowerCase() === o.registration_number.toLowerCase())) throw err('That record already exists (duplicate value).', '23505');
       db.organizations.push(o);
@@ -221,10 +230,10 @@ export function createDemoClient() {
       if (x.application_status !== 'draft') throw err('Only draft applications can be submitted');
       if (x.membership_type === 'organization' && !db.organization_representatives.some((r) => r.organization_id === x.organization_id && ['pending', 'authorized'].includes(r.authorization_status))) throw err('An organization needs at least one representative');
       if (db.system_settings.find((s) => s.key === 'require_documents_on_submit').value === true && !db.documents.some((d) => !d.deleted_at && d.application_id === x.id)) throw err('Please upload the required supporting documents before submitting');
-      Object.assign(x, { application_status: 'submitted', current_approval_level: 'branch', submitted_at: new Date().toISOString() });
-      db.membership_approvals.push({ id: id('apr'), application_id: x.id, approval_level: 'branch', organizational_unit_id: ancestorOfType(x.registration_unit_id, 'branch'), reviewer_user_id: null, decision: 'pending', comments: null, decided_at: null, created_at: x.submitted_at });
+      Object.assign(x, { application_status: 'submitted', current_approval_level: 'ward', submitted_at: new Date().toISOString() });
+      db.membership_approvals.push({ id: id('apr'), application_id: x.id, approval_level: 'ward', organizational_unit_id: ancestorOfType(x.registration_unit_id, 'ward'), reviewer_user_id: null, decision: 'pending', comments: null, decided_at: null, created_at: x.submitted_at });
       audit('submit_application', 'membership_applications', x.id, { application_number: x.application_number });
-      notify(me, 'application_submitted', 'Application submitted', `Your application ${x.application_number} was submitted for branch review.`, x.id);
+      notify(me, 'application_submitted', 'Application submitted', `Your application ${x.application_number} was submitted for ward review.`, x.id);
     },
     withdraw_application(a) {
       need();
@@ -242,7 +251,7 @@ export function createDemoClient() {
       if (!['submitted', 'under_review'].includes(x.application_status)) throw err(`Application is not awaiting a decision (status: ${x.application_status})`);
       const ap = db.membership_approvals.find((r) => r.application_id === x.id && r.approval_level === x.current_approval_level && r.decision === 'pending');
       if (!ap) throw err('No pending approval for this application');
-      if (!myAssign().some((r) => r.role === `${x.current_approval_level}_admin` && r.organizational_unit_id === ap.organizational_unit_id)) throw err(`You are not authorised to decide at the ${x.current_approval_level} level for this unit`, '42501');
+      if (!myAssign().some((r) => r.role === `${x.current_approval_level}_admin` && r.organizational_unit_id === ap.organizational_unit_id && allows(r, 'review'))) throw err(`You are not authorised to decide at the ${x.current_approval_level} level for this unit`, '42501');
       if (x.applicant_user_id === me) throw err('You cannot review your own application', '42501');
       if (a.p_decision === 'rejected' && !a.p_comments?.trim()) throw err('A reason is required when rejecting an application');
       const now = new Date().toISOString();
@@ -256,7 +265,7 @@ export function createDemoClient() {
         notify(x.applicant_user_id, 'application_approved', 'Membership approved', `Congratulations! Your application ${x.application_number} has been approved.`, x.id);
       } else {
         const next = LEVELS[LEVELS.indexOf(lvl) + 1]; const nu = ancestorOfType(x.registration_unit_id, next);
-        if (!nu) throw err(`Organizational hierarchy is incomplete: no ${next} unit above this branch`);
+        if (!nu) throw err(`Organizational hierarchy is incomplete: no ${next} unit above this ward`);
         db.membership_approvals.push({ id: id('apr'), application_id: x.id, approval_level: next, organizational_unit_id: nu, reviewer_user_id: null, decision: 'pending', comments: null, decided_at: null, created_at: now });
         Object.assign(x, { application_status: 'under_review', current_approval_level: next }); status = 'under_review';
         notify(x.applicant_user_id, 'application_progress', 'Application progressed', `Your application ${x.application_number} passed the ${lvl} level and moved to ${next} review.`, x.id);
@@ -267,7 +276,7 @@ export function createDemoClient() {
       need();
       const r = db.organization_representatives.find((x) => x.id === a.p_representative_id); const o = r && db.organizations.find((x) => x.id === r.organization_id);
       if (!o) throw err('Representative not found');
-      if (!canAccess(o.registration_unit_id)) throw err('Outside your administrative scope', '42501');
+      if (!canReview(o.registration_unit_id)) throw err('Outside your administrative scope', '42501');
       r.authorization_status = a.p_status; audit('review_representative', 'organization_representatives', r.id, { status: a.p_status });
     },
     set_membership_status(a) {
@@ -285,33 +294,33 @@ export function createDemoClient() {
       need();
       const inv = db.admin_invitations.find((i) => i.token === a.p_token);
       if (!inv || inv.status !== 'pending' || new Date(inv.expires_at) <= new Date() || inv.email.toLowerCase() !== profile(me).email.toLowerCase()) throw err('Invalid or expired invitation');
-      const asg = { id: id('asg'), user_id: me, role: inv.role, organizational_unit_id: inv.organizational_unit_id, assigned_by: inv.invited_by, assigned_at: new Date().toISOString(), revoked_at: null, revoked_by: null, revoke_reason: null };
+      const asg = { id: id('asg'), user_id: me, role: inv.role, organizational_unit_id: inv.organizational_unit_id, assigned_by: inv.invited_by, access: inv.access || 'full', assigned_at: new Date().toISOString(), revoked_at: null, revoked_by: null, revoke_reason: null };
       db.admin_role_assignments.push(asg); Object.assign(inv, { status: 'accepted', accepted_at: asg.assigned_at, accepted_by: me }); return asg.id;
     },
     revoke_admin_role(a) {
       need();
       const t = db.admin_role_assignments.find((x) => x.id === a.p_assignment_id && !x.revoked_at); if (!t) throw err('Active role assignment not found');
       if (t.user_id === me) throw err('You cannot revoke your own role');
-      const ok = myAssign().some((m) => (INVITE[m.role] || []).includes(t.role) && within(t.organizational_unit_id, m.organizational_unit_id));
+      const ok = myAssign().some((m) => allows(m, 'manage_admins') && (INVITE[m.role] || []).includes(t.role) && within(t.organizational_unit_id, m.organizational_unit_id));
       if (!ok) throw err('You are not permitted to revoke this role', '42501');
       if (t.role === 'national_admin' && db.admin_role_assignments.filter((x) => x.role === 'national_admin' && !x.revoked_at).length <= 1) throw err('Cannot revoke the last National Administrator');
       Object.assign(t, { revoked_at: new Date().toISOString(), revoked_by: me, revoke_reason: a.p_reason?.trim() || null });
     },
   };
   const phoneOf = (p) => { const d = String(p ?? '').replace(/\D/g, ''); if (/^254[17]\d{8}$/.test(d)) return '+' + d; if (/^0[17]\d{8}$/.test(d)) return '+254' + d.slice(1); if (/^[17]\d{8}$/.test(d)) return '+254' + d; return null; };
-  const wardOk = (w) => (w ? canAccess(w) : isNat());
+  const wardOk = (w, d = 'contacts') => (w ? canFor(w, d) : isNatFor(d));
   Object.assign(rpcs, {
     add_contact(a) {
-      if (!myAssign().length) throw err('Administrators only', '42501');
+      if (!duty('contacts').length) throw err('Administrators only', '42501');
       const ph = phoneOf(a.p_phone); if (!ph) throw err('Enter a valid Kenyan phone number, e.g. 0712 345 678');
       if (!wardOk(a.p_ward)) throw err('That ward is outside your scope', '42501');
       if (db.contacts.some((c) => c.phone === ph && !c.deleted_at)) throw err('That record already exists (duplicate value).', '23505');
       const c = { id: id('ct'), full_name: a.p_name.trim(), phone: ph, ward_id: a.p_ward || null, polling_station: a.p_polling_station?.trim() || null, consent_status: 'unknown', groups: a.p_groups || [], opted_out_at: null, source: 'manual', deleted_at: null, created_at: new Date().toISOString(), updated_at: new Date().toISOString() };
       db.contacts.push(c); return c.id;
     },
-    set_contact_ward(a) { const c = db.contacts.find((x) => x.id === a.p_contact); if (!c || !wardOk(c.ward_id) || !canAccess(a.p_ward)) throw err('Outside your administrative scope', '42501'); c.ward_id = a.p_ward; },
+    set_contact_ward(a) { const c = db.contacts.find((x) => x.id === a.p_contact); if (!c || !wardOk(c.ward_id) || !canFor(a.p_ward, 'contacts')) throw err('Outside your administrative scope', '42501'); c.ward_id = a.p_ward; },
     create_contact_group(a) {
-      if (!myAssign().length) throw err('Administrators only', '42501');
+      if (!duty('contacts').length) throw err('Administrators only', '42501');
       const key = String(a.p_name || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
       if (key.length < 2) throw err('Give the group a name of at least 2 letters');
       if (!db.contact_groups.some((g) => g.key === key)) db.contact_groups.push({ key, name: a.p_name.trim(), created_by: me, created_at: new Date().toISOString() });
@@ -319,7 +328,7 @@ export function createDemoClient() {
     },
     set_contact_groups(a) { const c = db.contacts.find((x) => x.id === a.p_contact); if (!c || !wardOk(c.ward_id)) throw err('Outside your administrative scope', '42501'); c.groups = a.p_groups || []; },
     add_contacts_to_group(a) {
-      if (!myAssign().length) throw err('Administrators only', '42501');
+      if (!duty('contacts').length) throw err('Administrators only', '42501');
       if (!db.contact_groups.some((g) => g.key === a.p_group)) throw err('That group does not exist');
       let n = 0;
       for (const c of db.contacts) {
@@ -332,7 +341,7 @@ export function createDemoClient() {
     },
     cancel_sms_campaign(a) {
       const c = db.sms_campaigns.find((x) => x.id === a.p_campaign);
-      if (!c || !(c.created_by === me || isNat())) throw err('Campaign not found', '42501');
+      if (!c || !((c.created_by === me && duty('sms').length > 0) || isNatFor('sms'))) throw err('Campaign not found', '42501');
       if (c.status !== 'scheduled') throw err('Only scheduled messages can be cancelled');
       c.status = 'cancelled'; db.sms_messages.filter((m) => m.campaign_id === c.id && m.status === 'queued').forEach((m) => { m.status = 'skipped'; m.error = 'Cancelled'; });
     },
@@ -349,9 +358,9 @@ export function createDemoClient() {
       return [{ out_inserted: ins, out_skipped: skip, out_tagged: tag }];
     },
     create_sms_campaign(a) {
-      if (!myAssign().length) throw err('Administrators only', '42501');
+      if (!duty('sms').length) throw err('Administrators only', '42501');
       if (!a.p_message?.trim()) throw err('Write a message first');
-      const t = db.contacts.filter((c) => !c.deleted_at && c.consent_status !== 'opted_out' && (c.ward_id ? canAccess(c.ward_id) : (isNat() && !a.p_unit_ids))
+      const t = db.contacts.filter((c) => !c.deleted_at && c.consent_status !== 'opted_out' && (c.ward_id ? canFor(c.ward_id, 'sms') : (isNatFor('sms') && !a.p_unit_ids))
         && (!a.p_unit_ids || (c.ward_id && a.p_unit_ids.some((u) => within(c.ward_id, u)))) && (!a.p_groups?.length || (c.groups || []).some((g) => a.p_groups.includes(g))) && (!a.p_polling_station || c.polling_station?.toLowerCase() === a.p_polling_station.toLowerCase()));
       if (!t.length) throw err('No contacts match that audience');
       if (a.p_scheduled_for && new Date(a.p_scheduled_for) < new Date(Date.now() + 60e3)) throw err('Choose a send time between 1 minute and 90 days from now');
@@ -464,7 +473,7 @@ export function createDemoClient() {
     }) },
     functions: { invoke: async (name, { body }) => {
       if (name === 'send-sms') {
-        const camp = db.sms_campaigns.find((x) => x.id === body.campaign_id); if (!camp) return { data: null, error: err('Campaign not found') };
+        const camp = db.sms_campaigns.find((x) => x.id === body.campaign_id); if (!camp || !(visible.sms_campaigns(camp))) return { data: null, error: err('Campaign not found') };
         camp.status = 'sending';
         const todo = db.sms_messages.filter((m) => m.campaign_id === camp.id && ['queued', 'failed'].includes(m.status));
         todo.forEach((m, i) => { m.status = 'sent'; m.sent_at = new Date().toISOString(); m.error = null; m.provider_message_id = 'ATXid_' + m.id;
@@ -476,12 +485,13 @@ export function createDemoClient() {
       try {
         need();
         if (!['branch_admin', 'ward_admin', 'constituency_admin', 'county_admin', 'national_admin'].includes(body.role)) throw err('Unknown role ' + body.role);
+        body.access = body.access || 'full'; if (!['full', 'secretary', 'communication'].includes(body.access)) throw err('Unknown access level ' + body.access);
         const u = unitById(body.unit_id);
         if (u?.unit_type !== ROLE_LEVEL[body.role] || u.status !== 'active') throw err(`Role ${body.role} must be assigned to an active ${ROLE_LEVEL[body.role]} unit`);
-        if (!myAssign().some((m) => (INVITE[m.role] || []).includes(body.role) && within(body.unit_id, m.organizational_unit_id))) throw err(`You are not permitted to invite a ${body.role} for this unit`, '42501');
+        if (!myAssign().some((m) => allows(m, 'manage_admins') && (INVITE[m.role] || []).includes(body.role) && within(body.unit_id, m.organizational_unit_id))) throw err(`You are not permitted to invite a ${body.role} for this unit`, '42501');
         db.admin_invitations.filter((i) => i.email === body.email && i.role === body.role && i.organizational_unit_id === body.unit_id && i.status === 'pending').forEach((i) => { i.status = 'revoked'; });
         const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
-        db.admin_invitations.push({ id: id('inv'), email: body.email, invited_by: me, organizational_unit_id: body.unit_id, role: body.role, token, expires_at: new Date(Date.now() + 7 * 864e5).toISOString(), accepted_at: null, accepted_by: null, status: 'pending', created_at: new Date().toISOString() });
+        db.admin_invitations.push({ id: id('inv'), email: body.email, invited_by: me, organizational_unit_id: body.unit_id, role: body.role, access: body.access, token, expires_at: new Date(Date.now() + 7 * 864e5).toISOString(), accepted_at: null, accepted_by: null, status: 'pending', created_at: new Date().toISOString() });
         audit('create_admin_invitation', 'admin_invitations', body.email, { role: body.role });
         return { data: { ok: true, demo_link: `${location.origin}${location.pathname}?demo#/accept-invite?token=${token}` }, error: null };
       } catch (e) { return { data: null, error: e }; }
