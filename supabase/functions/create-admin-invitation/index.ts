@@ -18,13 +18,15 @@ Deno.serve(async (req) => {
   const { data: { user } } = await asUser.auth.getUser();
   if (!user) return json({ error: "Please sign in again." }, 401);
 
-  let body: { email?: string; role?: string; unit_id?: string };
+  let body: { email?: string; role?: string; unit_id?: string; access?: string };
   try { body = await req.json(); } catch { return json({ error: "Invalid request." }, 400); }
   const email = (body.email ?? "").trim().toLowerCase();
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !body.role || !body.unit_id) return json({ error: "Email, role and unit are required." }, 400);
 
+  const access = body.access ?? "full";
+  if (!["full", "secretary", "communication"].includes(access)) return json({ error: "Unknown access level." }, 400);
   const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-  const { data, error } = await admin.rpc("create_admin_invitation", { p_inviter: user.id, p_email: email, p_role: body.role, p_unit_id: body.unit_id });
+  const { data, error } = await admin.rpc("create_admin_invitation", { p_inviter: user.id, p_email: email, p_role: body.role, p_unit_id: body.unit_id, p_access: access });
   if (error) return json({ error: error.message }, error.code === "42501" ? 403 : 400);
   const inv = Array.isArray(data) ? data[0] : data;
 
@@ -33,8 +35,8 @@ Deno.serve(async (req) => {
   if (!key) return json({ error: "Email is not configured. Set RESEND_API_KEY." }, 500);
   const mail = await fetch("https://api.resend.com/emails", {
     method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: Deno.env.get("MAIL_FROM"), to: email, subject: "You are invited to administer the DEP membership portal",
-      text: `You have been invited as ${body.role.replace("_", " ")}.\n\nSign in or create an account with this email address, then open:\n${link}\n\nThis link works once and expires ${new Date(inv.out_expires_at).toUTCString()}.` }),
+    body: JSON.stringify({ from: Deno.env.get("MAIL_FROM"), to: email, subject: "You are invited to the DEP membership portal",
+      text: `You have been invited as ${body.role.replace("_", " ")}${access === "secretary" ? " (Secretary)" : access === "communication" ? " (Communication team)" : ""}.\n\nSign in or create an account with this email address, then open:\n${link}\n\nThis link works once and expires ${new Date(inv.out_expires_at).toUTCString()}.` }),
   });
   if (!mail.ok) return json({ error: "The invitation was created but the email could not be sent. Invite again to retry." }, 502);
   return json({ ok: true, invitation_id: inv.out_invitation_id, expires_at: inv.out_expires_at });
