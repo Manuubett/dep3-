@@ -3,7 +3,7 @@ import { h } from './ui.js';
 
 const COLS = 'id,name,unit_type,parent_unit_id,unit_code,status';
 export const TYPES = ['national', 'county', 'constituency', 'ward', 'branch'];
-export const typeLabel = (t) => ({ national: 'National', county: 'County', constituency: 'Constituency', ward: 'Ward', branch: 'Branch' }[t] || t);
+export const typeLabel = (t) => ({ national: 'Party HQ', county: 'County', constituency: 'Constituency', ward: 'Ward', branch: 'Branch' }[t] || t);
 export const childType = (t) => TYPES[TYPES.indexOf(t) + 1] || null;
 
 const cache = new Map();
