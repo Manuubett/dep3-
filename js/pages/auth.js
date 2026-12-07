@@ -18,7 +18,7 @@ function split(...form) {
     h('aside', { class: 'auth-aside' },
       h('div', { class: 'brand' }, h('div', { class: 'brand-mark' }, 'DEP'), h('div', { class: 'brand-name' }, 'Devolution Empowerment Party')),
       h('h2', 'Membership is approved by the people closest to you first.'),
-      h('p', 'Your application starts at your branch and climbs through five levels. You can see exactly where it stands at every step.'),
+      h('p', 'Your application starts at your ward and climbs through four levels, from ward to Party HQ. You can see exactly where it stands at every step.'),
       h('ol', { class: 'chain mini' }, LEVELS.map((l) => h('li', { class: 'link', }, h('span', { class: 'node' }), h('b', humanize(l)))))),
     h('div', { class: 'auth-main' }, ...form));
 }
@@ -70,7 +70,7 @@ export function registerPage() {
     });
   } }, field('Full name', name), field('Phone number', phone), field('Email', email), field('Password', pw, 'At least 8 characters.'),
   h('label', { class: 'check' }, agree, h('span', 'I agree that the party may use my details to process my membership.')), btn);
-  return split(h('div', { class: 'auth-card' }, h('h1', 'Create your account'), h('p', { class: 'muted' }, 'You will add your branch and documents when you apply.'), form, out,
+  return split(h('div', { class: 'auth-card' }, h('h1', 'Create your account'), h('p', { class: 'muted' }, 'You will add your ward and documents when you apply.'), form, out,
     h('div', { class: 'auth-links' }, h('span', 'Already registered?'), h('a', { href: '#/login' }, 'Sign in'))));
 }
 
