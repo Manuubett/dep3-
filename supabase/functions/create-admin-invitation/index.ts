@@ -30,14 +30,16 @@ Deno.serve(async (req) => {
   if (error) return json({ error: error.message }, error.code === "42501" ? 403 : 400);
   const inv = Array.isArray(data) ? data[0] : data;
 
-  const link = `${Deno.env.get("SITE_URL")}/#/accept-invite?token=${inv.out_token}`;
+  const site = (Deno.env.get("SITE_URL") ?? req.headers.get("origin") ?? "").replace(/\/+$/, "");
+  const link = `${site}/#/accept-invite?token=${inv.out_token}`;
   const key = Deno.env.get("RESEND_API_KEY");
-  if (!key) return json({ error: "Email is not configured. Set RESEND_API_KEY." }, 500);
+  // No email service set up yet: hand the private link to the administrator so they can send it themselves (WhatsApp, SMS).
+  if (!key) return json({ ok: true, emailed: false, link, invitation_id: inv.out_invitation_id, expires_at: inv.out_expires_at });
   const mail = await fetch("https://api.resend.com/emails", {
     method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
     body: JSON.stringify({ from: Deno.env.get("MAIL_FROM"), to: email, subject: "You are invited to the DEP membership portal",
       text: `You have been invited as ${body.role.replace("_", " ")}${access === "secretary" ? " (Secretary)" : access === "communication" ? " (Communication team)" : ""}.\n\nSign in or create an account with this email address, then open:\n${link}\n\nThis link works once and expires ${new Date(inv.out_expires_at).toUTCString()}.` }),
   });
-  if (!mail.ok) return json({ error: "The invitation was created but the email could not be sent. Invite again to retry." }, 502);
-  return json({ ok: true, invitation_id: inv.out_invitation_id, expires_at: inv.out_expires_at });
+  if (!mail.ok) return json({ ok: true, emailed: false, link, invitation_id: inv.out_invitation_id, expires_at: inv.out_expires_at });
+  return json({ ok: true, emailed: true, invitation_id: inv.out_invitation_id, expires_at: inv.out_expires_at });
 });
