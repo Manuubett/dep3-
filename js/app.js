@@ -7,6 +7,7 @@ import * as auth from './pages/auth.js';
 import * as member from './pages/member.js';
 import * as admin from './pages/admin.js';
 import * as sms from './pages/sms.js';
+import * as meet from './pages/meetings.js';
 
 const app = document.getElementById('app');
 let kind = null; let view = null; let navEl = null; let shellEl = null;
@@ -26,7 +27,7 @@ function navLinks() {
     if (can('review')) items.push({ href: '/review', icon: 'inbox', label: 'Review queue', count: queueCount }, { href: '/applications', icon: 'list', label: 'Applications' }, { href: '/memberships', icon: 'scroll', label: 'Memberships' });
     if (can('manage_admins')) items.push({ href: '/admins', icon: 'shield', label: 'Administrators' });
     if (can('contacts') || can('sms')) items.push({ group: 'Messaging' });
-    if (can('contacts')) items.push({ href: '/contacts', icon: 'book', label: 'Contacts' });
+    if (can('contacts')) items.push({ href: '/contacts', icon: 'book', label: 'Contacts' }, { href: '/meetings', icon: 'calendar', label: 'Meetings' });
     if (can('sms')) items.push({ href: '/sms/new', icon: 'send', label: 'Send SMS' }, { href: '/sms', icon: 'inbox', label: 'SMS history' });
     if (isNational()) items.push({ group: 'Party' }, { href: '/structure', icon: 'tree', label: 'Party structure' }, { href: '/settings', icon: 'cog', label: 'Settings' }, { href: '/audit', icon: 'users', label: 'Audit log' });
   }
@@ -97,6 +98,9 @@ route('/applications', admin.applicationsPage, rev);
 route('/memberships', admin.membershipsPage, rev);
 route('/admins', admin.adminsPage, { access: 'manage_admins' });
 route('/contacts', sms.contactsPage, con);
+route('/meetings', meet.meetingsPage, con);
+route('/meetings/:id', meet.meetingPage, con);
+route('/checkin/:code', meet.checkInPage, pub);
 route('/sms/new', sms.sendSmsPage, txt);
 route('/sms', sms.smsHistoryPage, txt);
 route('/sms/:id', sms.smsCampaignPage, txt);
