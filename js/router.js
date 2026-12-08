@@ -1,4 +1,4 @@
-import { state, isAdmin, isNational } from './state.js';
+import { state, isAdmin, isNational, can } from './state.js';
 import { spinner, errorPanel, emptyState, h } from './ui.js';
 
 const routes = [];
@@ -38,12 +38,19 @@ export async function render() {
   if (!match) { mountFn().replaceChildren(emptyState('Page not found', 'That page does not exist.', h('a', { class: 'btn', href: '#/' }, 'Go home'))); return; }
 
   const { access, redirectIfAuthed } = match.opts;
+  // Remember an invitation link until the person has signed in or confirmed their email, even in another tab.
+  if (path === '/accept-invite' && query.token) { try { localStorage.setItem('dep_invite', query.token); } catch { /* storage blocked */ } }
   if (access !== 'public' && !state.user) {
     sessionStorage.setItem('dep_return', location.hash);
     return navigate('/login', { replace: true });
   }
+  if (state.user && access !== 'public' && path !== '/accept-invite') {
+    let inv = null; try { inv = localStorage.getItem('dep_invite'); } catch { /* storage blocked */ }
+    if (inv) return navigate('/accept-invite?token=' + encodeURIComponent(inv), { replace: true });
+  }
   if (access === 'public' && redirectIfAuthed && state.user) return navigate('/', { replace: true });
   if ((access === 'admin' && !isAdmin()) || (access === 'national' && !isNational())) return navigate('/', { replace: true });
+  if (['review', 'contacts', 'sms', 'manage_admins'].includes(access) && !can(access)) return navigate('/', { replace: true });
 
   const view = mountFn();
   view.replaceChildren(spinner());
