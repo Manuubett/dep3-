@@ -36,7 +36,7 @@ async function wardsUnder(unit) {
   for (const k of await loadChildren(unit.id, { activeOnly: false })) out.push(...(await wardsUnder(k)));
   return out;
 }
-async function allWardsInScope() {
+export async function allWardsInScope() {
   const seen = new Map();
   for (const r of await scopeRoots()) for (const w of await wardsUnder(r)) seen.set(w.id, w);
   return [...seen.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -261,11 +261,11 @@ function smsParts(text) {
   return { chars: n, parts: n === 0 ? 0 : n <= single ? 1 : Math.ceil(n / multi), uni };
 }
 
-export async function sendSmsPage() {
+export async function sendSmsPage({ query = {} } = {}) {
   const wards = await allWardsInScope();
   if (!wards.length && !isNational()) return emptyState('SMS goes to ward-level contacts', 'Your role covers a branch. Ask a ward or higher administrator to send messages.');
-  let audience = null; const groups = await loadGroups(); const gc = groupChecks(groups);
-  const name = h('input', { value: `Message of ${new Date().toLocaleDateString('en-KE', { day: 'numeric', month: 'short' })}`, required: true });
+  let audience = null; const groups = await loadGroups(); const gc = groupChecks(groups, query.group ? [query.group] : []);
+  const name = h('input', { value: query.name || `Message of ${new Date().toLocaleDateString('en-KE', { day: 'numeric', month: 'short' })}`, required: true });
   const poll = select([{ value: '', label: 'All polling stations' }], '', { 'aria-label': 'Polling station' });
   const msg = h('textarea', { rows: 5, maxlength: 640, placeholder: 'Write your message. Keep it short and say who it is from.' });
   const counter = h('div', { class: 'sms-meta' }); const reach = h('div', { class: 'reach' }, 'Counting recipients…');
