@@ -61,7 +61,7 @@ export async function meetingPage({ params }) {
     const { data } = await run(sb.from('meeting_check_ins').select('checked_in_at, entered_by, contacts(full_name, phone)').eq('meeting_id', m.id).order('checked_in_at', { ascending: false }).limit(300));
     const { count: n } = await run(sb.from('meeting_check_ins').select('id', { count: 'exact', head: true }).eq('meeting_id', m.id));
     count.textContent = String(n || 0); countLabel.textContent = n === 1 ? 'person checked in' : 'people checked in';
-    list.replaceChildren(data.length ? tableOf(['Name', 'Phone', 'Time', 'How'], data.map((c) => ({ cells: [h('b', c.contacts?.full_name || '—'), c.contacts?.phone || '', fmtDateTime(c.checked_in_at), c.entered_by ? 'Entered by staff' : 'Scanned the code'] })))
+    list.replaceChildren(data.length ? tableOf(['Name', 'Phone', 'Time', 'How'], data.map((c) => ({ cells: [h('b', c.contacts?.full_name || '—'), c.contacts?.phone || '', fmtDateTime(c.checked_in_at), c.entered_by ? 'Entered by staff (visitor book)' : 'Scanned the code'] })))
       : h('p', { class: 'muted' }, 'Nobody has checked in yet.'));
   }
   await loadAttendees();
@@ -85,15 +85,67 @@ export async function meetingPage({ params }) {
   });
   const thanks = h('button', { class: 'btn primary', type: 'button', onclick: () => navigate(`/sms/new?group=${encodeURIComponent(m.group_key)}&name=${encodeURIComponent('Thank you - ' + m.name)}`) }, 'Send thank-you SMS');
   const manual = h('button', { class: 'btn', type: 'button', disabled: !open, onclick: () => staffCheckInDialog(m, loadAttendees) }, 'Check someone in');
+  const bookIn = h('button', { class: 'btn', type: 'button', disabled: !open, onclick: () => visitorBookDialog(m, loadAttendees) }, 'Enter from visitor book');
+  const bookPrint = () => printVisitorBook(m);
 
   return h('div', h('p', { class: 'crumbs' }, h('a', { href: '#/meetings' }, 'Meetings')),
-    pageHeader(m.name, `${m.ward_name} · ${fmtDate(m.meeting_date)}`, h('div', { class: 'actions' }, manual, toggle, thanks)),
+    pageHeader(m.name, `${m.ward_name} · ${fmtDate(m.meeting_date)}`, h('div', { class: 'actions' }, manual, bookIn, toggle, thanks)),
     !open ? callout('warn', 'Check-in is closed. Nobody new can check in with the code.') : null,
     h('div', { class: 'grid-2' },
       card('Check-in code', h('div', { class: 'qr-wrap' }, qrBox), field('Link', link, 'Anyone with this link or code can check in while it is open.'),
-        h('div', { class: 'actions' }, h('button', { class: 'btn small', type: 'button', onclick: async (e) => { try { await navigator.clipboard.writeText(url); e.target.textContent = 'Copied'; } catch { link.select(); } } }, 'Copy link'), h('button', { class: 'btn small', type: 'button', onclick: poster }, 'Print poster'))),
+        h('div', { class: 'actions' }, h('button', { class: 'btn small', type: 'button', onclick: async (e) => { try { await navigator.clipboard.writeText(url); e.target.textContent = 'Copied'; } catch { link.select(); } } }, 'Copy link'), h('button', { class: 'btn small', type: 'button', onclick: poster }, 'Print poster'), h('button', { class: 'btn small', type: 'button', onclick: bookPrint }, 'Print visitor book'))),
       card('Who is here', count, countLabel, h('p', { class: 'hint' }, `Everyone who checks in joins the group “${m.group_name || m.group_key}”. When the meeting ends, use Send thank-you SMS.`))),
     card('Checked in', list));
+}
+
+const CONSENT_LINE = 'By writing my name and phone number I agree that the Devolution Empowerment Party may send me SMS messages, including about this meeting. I can ask to stop at any time.';
+
+/* A printable visitor book: people who cannot scan write their details here; the Secretary types them in afterwards. */
+function printVisitorBook(m) {
+  const w = window.open('', '_blank'); if (!w) { toast('Allow pop-ups to print the visitor book.', 'error'); return; }
+  const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const allWards = m.ward_name === 'All wards';
+  const rows = Array.from({ length: 22 }, (_, i) => `<tr><td>${i + 1}</td><td></td><td></td>${allWards ? '<td></td>' : ''}</tr>`).join('');
+  w.document.write(`<!doctype html><meta charset="utf-8"><title>Visitor book</title><style>body{font-family:system-ui,sans-serif;margin:24px}h1{font-size:24px;margin:0}p{margin:4px 0 12px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #333;padding:0 8px;height:32px;text-align:left;font-size:13px}th{background:#eee;height:auto;padding:6px 8px}td:first-child{width:28px;text-align:center}.c{font-size:12px;border:1px solid #333;padding:8px;margin-bottom:12px}</style><body><h1>${esc(m.name)} · visitor book</h1><p>${allWards ? '' : esc(m.ward_name) + ' · '}${esc(fmtDate(m.meeting_date))}</p><div class="c"><b>Please read:</b> ${esc(CONSENT_LINE)}</div><table><tr><th>#</th><th>Full name</th><th>Phone number</th>${allWards ? '<th>Ward</th>' : ''}</tr>${rows}</table></body>`);
+  w.document.close(); setTimeout(() => w.print(), 400);
+}
+
+/* Type in the pages of the visitor book (several people at once). */
+async function visitorBookDialog(m, after) {
+  let wards = [];
+  if (!m.ward_id) { try { wards = (await rpc('meeting_public_wards', { p_code: m.code })) || []; } catch { /* ward stays optional */ } }
+  const rows = []; const body = h('tbody');
+  const addRow = () => {
+    const name = h('input', { autocomplete: 'off', placeholder: 'Full name', 'aria-label': 'Full name' }); const phone = h('input', { type: 'tel', placeholder: '0712 345 678', 'aria-label': 'Phone number' });
+    const ward = wards.length ? select([{ value: '', label: 'Ward' }, ...wards.map((x) => ({ value: x.out_id, label: x.out_name }))], '', { 'aria-label': 'Ward' }) : null;
+    const note = h('td', { class: 'muted' }); const tr = h('tr', h('td', name), h('td', phone), ...(ward ? [h('td', ward)] : []), note);
+    rows.push({ name, phone, ward, note, tr }); body.append(tr);
+  };
+  for (let i = 0; i < 8; i++) addRow();
+  const consent = h('input', { type: 'checkbox' });
+  const ok = h('button', { class: 'btn primary', type: 'button' }, 'Check them in');
+  const more = h('button', { class: 'btn small', type: 'button', onclick: () => { for (let i = 0; i < 5; i++) addRow(); } }, 'Add 5 more rows');
+  const dlg = openModal({ title: 'Enter from visitor book', body: [
+    h('p', { class: 'hint' }, 'Type the people who wrote their details in the visitor book. Leave unused rows empty.'),
+    h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, h('thead', h('tr', h('th', 'Name'), h('th', 'Phone'), ...(wards.length ? [h('th', 'Ward')] : []), h('th', ''))), body)), more,
+    h('label', { class: 'check' }, consent, h('span', ' Everyone listed signed the visitor book, which carries the line agreeing to receive SMS from DEP.'))],
+    actions: [h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close'), ok] });
+  ok.onclick = () => withBusy(ok, async () => {
+    const todo = rows.filter((r) => r.name.value.trim() || r.phone.value.trim());
+    if (!todo.length) throw new Error('Type at least one person.');
+    if (!consent.checked) throw new Error('Tick the box to confirm they signed the visitor book.');
+    let done = 0, failed = 0;
+    for (const r of todo) {
+      try {
+        if (!normalizePhone(r.phone.value)) throw new Error('Check the phone number');
+        await rpc('meeting_check_in', { p_code: m.code, p_name: r.name.value, p_phone: r.phone.value, p_consent: true, p_by_staff: true, p_ward: r.ward && r.ward.value ? r.ward.value : null });
+        r.tr.remove(); rows.splice(rows.indexOf(r), 1); done++;
+      } catch (ex) { r.note.textContent = ex.message; r.note.style.color = 'var(--danger, #b3261e)'; failed++; }
+    }
+    after();
+    if (!failed) { toast(`${done} ${done === 1 ? 'person' : 'people'} checked in.`, 'success'); dlg.close(); }
+    else { toast(`${done} checked in. ${failed} need fixing: see the notes beside them.`, 'error'); }
+  });
 }
 
 function staffCheckInDialog(m, after) {
