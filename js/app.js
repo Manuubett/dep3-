@@ -1,6 +1,6 @@
 import { sb } from './supabase.js';
 import { DEMO } from './config.js';
-import { state, loadContext, refreshUnread, isAdmin, isNational, ROLE_LABEL } from './state.js';
+import { state, loadContext, refreshUnread, isAdmin, isNational, can, roleName } from './state.js';
 import { route, setMount, start, navigate, render } from './router.js';
 import { h, icon } from './ui.js';
 import * as auth from './pages/auth.js';
@@ -22,9 +22,12 @@ function navLinks() {
   const items = [{ group: 'My membership' }, { href: '/', icon: 'home', label: 'Overview' }, { href: '/apply', icon: 'plus', label: 'Apply for membership', hide: !!state.hasMembership },
     { href: '/notifications', icon: 'bell', label: 'Notifications', count: state.unread }];
   if (isAdmin()) {
-    items.push({ group: 'Administration' }, { href: '/review', icon: 'inbox', label: 'Review queue', count: queueCount },
-      { href: '/applications', icon: 'list', label: 'Applications' }, { href: '/memberships', icon: 'scroll', label: 'Memberships' }, { href: '/admins', icon: 'shield', label: 'Administrators' },
-      { group: 'Messaging' }, { href: '/contacts', icon: 'book', label: 'Contacts' }, { href: '/sms/new', icon: 'send', label: 'Send SMS' }, { href: '/sms', icon: 'inbox', label: 'SMS history' });
+    if (can('review') || can('manage_admins')) items.push({ group: 'Administration' });
+    if (can('review')) items.push({ href: '/review', icon: 'inbox', label: 'Review queue', count: queueCount }, { href: '/applications', icon: 'list', label: 'Applications' }, { href: '/memberships', icon: 'scroll', label: 'Memberships' });
+    if (can('manage_admins')) items.push({ href: '/admins', icon: 'shield', label: 'Administrators' });
+    if (can('contacts') || can('sms')) items.push({ group: 'Messaging' });
+    if (can('contacts')) items.push({ href: '/contacts', icon: 'book', label: 'Contacts' });
+    if (can('sms')) items.push({ href: '/sms/new', icon: 'send', label: 'Send SMS' }, { href: '/sms', icon: 'inbox', label: 'SMS history' });
     if (isNational()) items.push({ group: 'Party' }, { href: '/structure', icon: 'tree', label: 'Party structure' }, { href: '/settings', icon: 'cog', label: 'Settings' }, { href: '/audit', icon: 'users', label: 'Audit log' });
   }
   return items.filter((i) => !i.hide);
@@ -43,7 +46,7 @@ function paintNav() {
 
 function buildShell() {
   navEl = h('nav', { class: 'nav', 'aria-label': 'Main' });
-  const roleText = state.roles.length ? state.roles.map((r) => `${ROLE_LABEL[r.role]}${r.organizational_units ? ' · ' + r.organizational_units.name : ''}`).join(', ') : 'Member';
+  const roleText = state.roles.length ? state.roles.map((r) => `${roleName(r)}${r.organizational_units ? ' · ' + r.organizational_units.name : ''}`).join(', ') : 'Member';
   view = h('main', { id: 'view', tabindex: '-1' });
   shellEl = h('div', { class: 'shell' },
     h('aside', { class: 'sidebar' },
@@ -71,7 +74,7 @@ setMount(() => {
 
 async function refreshCounts() {
   await refreshUnread();
-  if (isAdmin()) { try { const { count } = await sb.from('v_my_review_queue').select('application_id', { count: 'exact', head: true }); queueCount = count || 0; } catch { queueCount = 0; } } else queueCount = 0;
+  if (can('review')) { try { const { count } = await sb.from('v_my_review_queue').select('application_id', { count: 'exact', head: true }); queueCount = count || 0; } catch { queueCount = 0; } } else queueCount = 0;
   paintNav();
 }
 
@@ -88,15 +91,15 @@ route('/apply/:kind', member.applyFormPage);
 route('/applications/:id', member.applicationDetailPage);
 route('/notifications', member.notificationsPage);
 
-const adm = { access: 'admin' }; const nat = { access: 'national' };
-route('/review', admin.reviewQueuePage, adm);
-route('/applications', admin.applicationsPage, adm);
-route('/memberships', admin.membershipsPage, adm);
-route('/admins', admin.adminsPage, adm);
-route('/contacts', sms.contactsPage, adm);
-route('/sms/new', sms.sendSmsPage, adm);
-route('/sms', sms.smsHistoryPage, adm);
-route('/sms/:id', sms.smsCampaignPage, adm);
+const nat = { access: 'national' }; const rev = { access: 'review' }; const con = { access: 'contacts' }; const txt = { access: 'sms' };
+route('/review', admin.reviewQueuePage, rev);
+route('/applications', admin.applicationsPage, rev);
+route('/memberships', admin.membershipsPage, rev);
+route('/admins', admin.adminsPage, { access: 'manage_admins' });
+route('/contacts', sms.contactsPage, con);
+route('/sms/new', sms.sendSmsPage, txt);
+route('/sms', sms.smsHistoryPage, txt);
+route('/sms/:id', sms.smsCampaignPage, txt);
 route('/structure', admin.structurePage, nat);
 route('/structure/:id', admin.structurePage, nat);
 route('/settings', admin.settingsPage, nat);
