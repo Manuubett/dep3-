@@ -3,7 +3,7 @@ import { sb, run, rpc } from '../supabase.js';
 import { navigate, render } from '../router.js';
 import { h, card, field, pageHeader, fmtDate, fmtDateTime, toast, withBusy, confirmDialog, openModal, emptyState, select, tableOf, spinner, badge } from '../ui.js';
 import { callout } from '../widgets.js';
-import { allWardsInScope, normalizePhone } from './sms.js';
+import { allWardsInScope, singleScopeRoot, normalizePhone } from './sms.js';
 
 const checkInUrl = (code) => `${location.origin}${location.pathname}#/checkin/${code}`;
 
@@ -33,16 +33,18 @@ async function newMeetingDialog() {
   const wards = await allWardsInScope();
   if (!wards.length) { toast('Your role has no ward to hold a meeting in. Ask a ward or higher administrator.', 'error'); return; }
   const name = h('input', { required: true, maxlength: 40, placeholder: 'e.g. Kyeni South rally', autocomplete: 'off' });
-  const ward = select(wards.length > 1 ? [{ value: '', label: 'Choose a ward' }, ...wards.map((w) => ({ value: w.id, label: w.name }))] : wards.map((w) => ({ value: w.id, label: w.name })), wards.length > 1 ? '' : wards[0].id, { 'aria-label': 'Ward' });
+  const root = wards.length > 1 ? await singleScopeRoot() : null;   // "All wards" only makes sense when there is more than one ward to mix
+  const opts = wards.map((w) => ({ value: w.id, label: w.name }));
+  const ward = select(wards.length > 1 ? [{ value: '', label: 'Choose a ward' }, ...(root ? [{ value: 'all', label: 'All wards (people from mixed wards)' }] : []), ...opts] : opts, wards.length > 1 ? '' : wards[0].id, { 'aria-label': 'Ward' });
   const today = new Date(); const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
   const date = h('input', { type: 'date', value: iso, required: true });
   const ok = h('button', { class: 'btn primary', type: 'button' }, 'Create meeting');
-  const dlg = openModal({ title: 'New meeting', body: [field('Meeting name', name), field('Ward', ward), field('Date', date), h('p', { class: 'hint' }, 'A contact group with the same name and date is created for it automatically.')],
+  const dlg = openModal({ title: 'New meeting', body: [field('Meeting name', name), field('Ward', ward), field('Date', date), h('p', { class: 'hint' }, 'A contact group with the same name and date is created for it automatically. Choose “All wards” when people from different wards will come; they pick their ward when they check in.')],
     actions: [h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'), ok] });
   ok.onclick = () => withBusy(ok, async () => {
     if (!name.value.trim()) throw new Error('Give the meeting a name.');
     if (!ward.value) throw new Error('Choose the ward.');
-    const r = await rpc('create_meeting', { p_name: name.value, p_ward: ward.value, p_date: date.value });
+    const r = await rpc('create_meeting', ward.value === 'all' ? { p_name: name.value, p_ward: null, p_date: date.value, p_scope: root.id } : { p_name: name.value, p_ward: ward.value, p_date: date.value });
     const row = Array.isArray(r) ? r[0] : r; dlg.close(); toast('Meeting created.', 'success'); navigate('/meetings/' + row.out_id);
   });
 }
@@ -97,15 +99,17 @@ export async function meetingPage({ params }) {
 function staffCheckInDialog(m, after) {
   const name = h('input', { required: true, autocomplete: 'off', placeholder: 'Full name' }); const phone = h('input', { type: 'tel', required: true, placeholder: '0712 345 678' });
   const consent = h('input', { type: 'checkbox' });
+  const wardSel = m.ward_id ? null : select([{ value: '', label: 'Not given' }], '', { 'aria-label': 'Ward' });
+  if (wardSel) rpc('meeting_public_wards', { p_code: m.code }).then((ws) => (ws || []).forEach((w) => wardSel.append(h('option', { value: w.out_id }, w.out_name)))).catch(() => {});
   const ok = h('button', { class: 'btn primary', type: 'button' }, 'Check in');
-  const dlg = openModal({ title: 'Check someone in', body: [field('Full name', name), field('Phone number', phone, 'Kenyan mobile, e.g. 0712 345 678'),
+  const dlg = openModal({ title: 'Check someone in', body: [field('Full name', name), field('Phone number', phone, 'Kenyan mobile, e.g. 0712 345 678'), ...(wardSel ? [field('Their ward', wardSel)] : []),
     h('label', { class: 'check' }, consent, h('span', ' They agreed to receive SMS from DEP (ask them before you tick this).'))],
     actions: [h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close'), ok] });
   ok.onclick = () => withBusy(ok, async () => {
     if (!name.value.trim()) throw new Error('Enter the person’s name.');
     if (!normalizePhone(phone.value)) throw new Error('Enter a valid Kenyan phone number, such as 0712 345 678.');
     if (!consent.checked) throw new Error('Tick the box once they have agreed to receive messages.');
-    await rpc('meeting_check_in', { p_code: m.code, p_name: name.value, p_phone: phone.value, p_consent: true, p_by_staff: true });
+    await rpc('meeting_check_in', { p_code: m.code, p_name: name.value, p_phone: phone.value, p_consent: true, p_by_staff: true, p_ward: wardSel && wardSel.value ? wardSel.value : null });
     toast(`${name.value.trim()} checked in.`, 'success'); name.value = ''; phone.value = ''; consent.checked = false; name.focus(); after();
   });
 }
@@ -120,20 +124,22 @@ export async function checkInPage({ params }) {
 
   const name = h('input', { required: true, autocomplete: 'name', maxlength: 80 }); const phone = h('input', { type: 'tel', required: true, autocomplete: 'tel', inputmode: 'tel', placeholder: '0712 345 678' });
   const consent = h('input', { type: 'checkbox' });
+  let wardList = []; if (info.out_ward === 'All wards') { try { wardList = (await rpc('meeting_public_wards', { p_code: params.code })) || []; } catch { /* the ward is optional */ } }
+  const wardSel = wardList.length ? select([{ value: '', label: 'Choose your ward' }, ...wardList.map((w) => ({ value: w.out_id, label: w.out_name }))], '', { 'aria-label': 'Your ward' }) : null;
   const err = h('div', { role: 'alert' });
   const go = h('button', { class: 'btn primary block', type: 'submit' }, 'Check me in');
   const form = h('form', { novalidate: true },
-    field('Your full name', name), field('Your phone number', phone, 'The number you use on SMS, e.g. 0712 345 678'),
+    field('Your full name', name), field('Your phone number', phone, 'The number you use on SMS, e.g. 0712 345 678'), ...(wardSel ? [field('Your ward', wardSel, 'Optional')] : []),
     h('label', { class: 'check' }, consent, h('span', ' I agree that the Devolution Empowerment Party may send me SMS messages, including about this meeting. I can ask to stop at any time.')),
     err, go);
-  const card1 = wrap(h('h1', info.out_name), h('p', { class: 'muted' }, `${info.out_ward} · ${fmtDate(info.out_date)}`), h('p', 'Check in so we can say thank you after the meeting.'), form);
+  const card1 = wrap(h('h1', info.out_name), h('p', { class: 'muted' }, `${info.out_ward === 'All wards' ? '' : info.out_ward + ' · '}${fmtDate(info.out_date)}`), h('p', 'Check in so we can say thank you after the meeting.'), form);
   form.addEventListener('submit', (e) => { e.preventDefault(); withBusy(go, async () => {
     err.replaceChildren();
     try {
       if (!name.value.trim()) throw new Error('Enter your name.');
       if (!normalizePhone(phone.value)) throw new Error('Enter a valid Kenyan phone number, such as 0712 345 678.');
       if (!consent.checked) throw new Error('Tick the box to agree to receive messages.');
-      await rpc('meeting_check_in', { p_code: params.code, p_name: name.value, p_phone: phone.value, p_consent: true, p_by_staff: false });
+      await rpc('meeting_check_in', { p_code: params.code, p_name: name.value, p_phone: phone.value, p_consent: true, p_by_staff: false, p_ward: wardSel && wardSel.value ? wardSel.value : null });
     } catch (ex) { err.replaceChildren(callout('warn', ex.message)); return; }
     const again = h('button', { class: 'btn', type: 'button', onclick: () => render() }, 'Check in another person');
     card1.replaceChildren(h('h1', 'You are checked in'), h('p', `Thank you, ${name.value.trim().split(/\s+/)[0]}. Welcome to ${info.out_name}.`), again);
