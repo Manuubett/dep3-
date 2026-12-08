@@ -36,6 +36,8 @@ async function wardsUnder(unit) {
   for (const k of await loadChildren(unit.id, { activeOnly: false })) out.push(...(await wardsUnder(k)));
   return out;
 }
+/* the one area an "All wards" meeting can cover (null when the person's role covers several separate areas) */
+export async function singleScopeRoot() { const r = await scopeRoots(); return r.length === 1 && r[0].unit_type !== 'ward' && r[0].unit_type !== 'branch' ? r[0] : null; }
 export async function allWardsInScope() {
   const seen = new Map();
   for (const r of await scopeRoots()) for (const w of await wardsUnder(r)) seen.set(w.id, w);
