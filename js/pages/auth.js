@@ -1,6 +1,6 @@
 import { sb } from '../supabase.js';
 import { DEMO } from '../config.js';
-import { loadContext, state } from '../state.js';
+import { loadContext, state, can } from '../state.js';
 import { navigate } from '../router.js';
 import { h, field, withBusy, toast } from '../ui.js';
 import { LEVELS, callout } from '../widgets.js';
@@ -100,15 +100,17 @@ export function resetPasswordPage() {
     }); } }, field('New password', pw, 'At least 8 characters.'), btn));
 }
 
+const forgetInvite = () => { try { localStorage.removeItem('dep_invite'); } catch { /* storage blocked */ } };
 export function acceptInvitePage({ query }) {
   const btn = h('button', { class: 'btn primary', type: 'button' }, 'Accept invitation');
+  const later = h('button', { class: 'btn', type: 'button', onclick: () => { forgetInvite(); navigate('/'); } }, 'Not now');
   return h('div', { class: 'auth-card' }, h('h1', 'Administrator invitation'),
     h('p', 'You have been invited to help run the party. Accept to receive your administrator role.'),
     h('p', { class: 'hint' }, `Signed in as ${state.profile?.email || ''}. The invitation only works for the email address it was sent to.`),
-    query.token ? btn : callout('warn', 'This link is missing its invitation code. Open the link from your email again.'),
+    query.token ? h('div', { class: 'actions' }, btn, later) : callout('warn', 'This link is missing its invitation code. Ask the person who invited you to send the link again.'),
     (btn.onclick = () => withBusy(btn, async () => {
       const { rpc } = await import('../supabase.js');
       await rpc('accept_admin_invitation', { p_token: query.token });
-      await loadContext(); toast('Invitation accepted. Your administrator tools are ready.', 'success'); navigate('/review');
+      forgetInvite(); await loadContext(); toast('Invitation accepted. Your tools are ready.', 'success'); navigate(can('review') ? '/review' : can('contacts') ? '/contacts' : '/');
     }), null));
 }
