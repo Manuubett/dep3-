@@ -158,14 +158,14 @@ export function createDemoClient() {
     notifications: (r) => r.recipient_user_id === me, audit_logs: () => isNat(),
     contact_groups: () => duty('contacts').length > 0,
     contacts: (r) => !r.deleted_at && duty('contacts').length > 0 && (r.ward_id ? canFor(r.ward_id, 'contacts') : isNatFor('contacts')),
-    meetings: (r) => duty('contacts').length > 0 && canFor(r.ward_id, 'contacts'),
-    meeting_check_ins: (r) => { const m = db.meetings.find((x) => x.id === r.meeting_id); return !!m && duty('contacts').length > 0 && canFor(m.ward_id, 'contacts'); },
+    meetings: (r) => duty('contacts').length > 0 && canFor(r.scope_unit_id, 'contacts'),
+    meeting_check_ins: (r) => { const m = db.meetings.find((x) => x.id === r.meeting_id); return !!m && duty('contacts').length > 0 && canFor(m.scope_unit_id, 'contacts'); },
     sms_campaigns: (r) => (r.created_by === me && duty('sms').length > 0) || isNatFor('sms'), sms_messages: (r) => { const c = db.sms_campaigns.find((x) => x.id === r.campaign_id); return !!c && ((c.created_by === me && duty('sms').length > 0) || isNatFor('sms')); },
   };
   const nameOf = (a) => { const m = db.individual_members.find((x) => x.id === a.individual_member_id); const o = db.organizations.find((x) => x.id === a.organization_id); return m ? `${m.first_name} ${m.last_name}` : o?.organization_name; };
 
   const views = {
-    v_meetings: () => db.meetings.filter(visible.meetings).map((m) => ({ ...m, ward_name: unitById(m.ward_id)?.name, group_name: db.contact_groups.find((g) => g.key === m.group_key)?.name,
+    v_meetings: () => db.meetings.filter(visible.meetings).map((m) => ({ ...m, ward_name: m.ward_id ? unitById(m.ward_id)?.name : 'All wards', group_name: db.contact_groups.find((g) => g.key === m.group_key)?.name,
       check_in_count: db.meeting_check_ins.filter((c) => c.meeting_id === m.id).length })),
     v_application_timeline: () => db.membership_approvals.filter((r) => appVisible(appById(r.application_id))).map((r) => ({
       application_id: r.application_id, approval_level: r.approval_level, organizational_unit_id: r.organizational_unit_id, unit_name: unitById(r.organizational_unit_id)?.name,
@@ -336,28 +336,36 @@ export function createDemoClient() {
       if (!duty('contacts').length) throw err('Not allowed', '42501');
       const nm = String(a.p_name || '').trim(); if (nm.length < 2 || nm.length > 40) throw err('Give the meeting a name of 2 to 40 letters');
       if (!a.p_date) throw err('Choose the meeting date');
-      if (!a.p_ward || !canFor(a.p_ward, 'contacts')) throw err('That ward is outside your area', '42501');
+      let scope = a.p_ward;
+      if (a.p_ward) { if (!canFor(a.p_ward, 'contacts')) throw err('That ward is outside your area', '42501'); }
+      else { if (!a.p_scope || !canFor(a.p_scope, 'contacts')) throw err('That area is outside your area', '42501'); if (!['constituency', 'county', 'national'].includes(unitById(a.p_scope)?.unit_type)) throw err('Choose a ward'); scope = a.p_scope; }
       const d = new Date(a.p_date + 'T12:00:00'); const label = `${nm} ${String(d.getDate()).padStart(2, '0')} ${d.toLocaleString('en-GB', { month: 'short' })} ${d.getFullYear()}`;
       const group = rpcs.create_contact_group({ p_name: label });
       if (db.meetings.some((m) => m.group_key === group)) throw err('A meeting with this name and date already exists');
-      const m = { id: id('mtg'), name: nm, ward_id: a.p_ward, meeting_date: a.p_date, group_key: group, code: Math.random().toString(16).slice(2, 10) + Math.random().toString(16).slice(2, 10), status: 'open', created_by: me, created_at: new Date().toISOString(), closed_at: null };
+      const m = { id: id('mtg'), name: nm, ward_id: a.p_ward || null, scope_unit_id: scope, meeting_date: a.p_date, group_key: group, code: Math.random().toString(16).slice(2, 10) + Math.random().toString(16).slice(2, 10), status: 'open', created_by: me, created_at: new Date().toISOString(), closed_at: null };
       db.meetings.push(m); return [{ out_id: m.id, out_code: m.code, out_group: group }];
     },
     set_meeting_status(a) {
       const m = db.meetings.find((x) => x.id === a.p_meeting); if (!m || !visible.meetings(m)) throw err('Meeting not found', '42501');
       m.status = a.p_open ? 'open' : 'closed'; m.closed_at = a.p_open ? null : new Date().toISOString();
     },
-    meeting_public_info(a) { const m = db.meetings.find((x) => x.code === String(a.p_code || '').toLowerCase()); return m ? [{ out_name: m.name, out_date: m.meeting_date, out_ward: unitById(m.ward_id)?.name, out_open: m.status === 'open' }] : []; },
+    meeting_public_info(a) { const m = db.meetings.find((x) => x.code === String(a.p_code || '').toLowerCase()); return m ? [{ out_name: m.name, out_date: m.meeting_date, out_ward: m.ward_id ? unitById(m.ward_id)?.name : 'All wards', out_open: m.status === 'open' }] : []; },
+    meeting_public_wards(a) {
+      const m = db.meetings.find((x) => x.code === String(a.p_code || '').toLowerCase()); if (!m || m.ward_id) return [];
+      return db.organizational_units.filter((u) => u.unit_type === 'ward' && u.status !== 'inactive' && within(u.id, m.scope_unit_id)).sort((x, y) => x.name.localeCompare(y.name)).map((u) => ({ out_id: u.id, out_name: u.name }));
+    },
     meeting_check_in(a) {
       const m = db.meetings.find((x) => x.code === String(a.p_code || '').toLowerCase()); if (!m) throw err('This check-in link is not valid');
       if (m.status !== 'open') throw err('Check-in for this meeting is closed');
-      if (a.p_by_staff && !(duty('contacts').length && canFor(m.ward_id, 'contacts'))) throw err('Not allowed', '42501');
+      if (a.p_by_staff && !(duty('contacts').length && canFor(m.scope_unit_id, 'contacts'))) throw err('Not allowed', '42501');
       const nm = String(a.p_name || '').trim(); if (nm.length < 2 || nm.length > 80) throw err('Enter your name');
       const ph = phoneOf(a.p_phone); if (!ph) throw err('Enter a valid Kenyan phone number, for example 0712 345 678');
       if (a.p_consent !== true) throw err('Tick the box to agree to receive messages');
+      let ward = m.ward_id || null;
+      if (!ward && a.p_ward) { const u = unitById(a.p_ward); if (!u || u.unit_type !== 'ward' || !within(u.id, m.scope_unit_id)) throw err('Choose your ward from the list'); ward = u.id; }
       let c = db.contacts.find((x) => x.phone === ph && !x.deleted_at);
-      if (!c) { c = { id: id('ct'), full_name: nm, phone: ph, ward_id: m.ward_id, polling_station: null, consent_status: 'opted_in', opted_out_at: null, source: 'meeting check-in', notes: null, created_by: a.p_by_staff ? me : null, deleted_at: null, created_at: new Date().toISOString(), groups: [m.group_key] }; db.contacts.push(c); }
-      else { c.groups = [...new Set([...(c.groups || []), m.group_key])]; if (c.consent_status === 'unknown') c.consent_status = 'opted_in'; }
+      if (!c) { c = { id: id('ct'), full_name: nm, phone: ph, ward_id: ward, polling_station: null, consent_status: 'opted_in', opted_out_at: null, source: 'meeting check-in', notes: null, created_by: a.p_by_staff ? me : null, deleted_at: null, created_at: new Date().toISOString(), groups: [m.group_key] }; db.contacts.push(c); }
+      else { c.groups = [...new Set([...(c.groups || []), m.group_key])]; if (c.consent_status === 'unknown') c.consent_status = 'opted_in'; if (!c.ward_id) c.ward_id = ward; }
       if (!db.meeting_check_ins.some((x) => x.meeting_id === m.id && x.contact_id === c.id)) db.meeting_check_ins.push({ id: id('chk'), meeting_id: m.id, contact_id: c.id, entered_by: a.p_by_staff ? me : null, checked_in_at: new Date().toISOString() });
       return { ok: true, meeting: m.name };
     },
