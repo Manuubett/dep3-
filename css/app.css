@@ -239,3 +239,15 @@ code { font: .82rem ui-monospace, monospace; background: var(--surface-2); paddi
 .selbar .hint { margin: 0 auto 0 0; flex: 1 1 220px; }
 .selbar b { margin-right: 4px; }
 td input[type=checkbox] { width: 18px; height: 18px; cursor: pointer; }
+
+/* meetings and check-in */
+.grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; align-items: start; margin: 0 0 16px; }
+.big-number { font-size: 56px; font-weight: 700; line-height: 1.05; margin: 4px 0 2px; }
+.qr-wrap { display: flex; justify-content: center; margin: 4px 0 14px; }
+.qr-box { width: min(100%, 260px); aspect-ratio: 1; background: #fff; padding: 10px; border: 1px solid var(--line); border-radius: 8px; display: grid; place-items: center; }
+.qr-box svg { width: 100%; height: 100%; display: block; }
+.checkin { max-width: 440px; margin-inline: auto; }
+.checkin .check { display: flex; gap: 10px; align-items: flex-start; margin: 14px 0; line-height: 1.4; }
+.checkin .check input { width: 22px; height: 22px; flex: none; margin-top: 2px; }
+.check { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0; }
+.btn.block { display: block; width: 100%; }
