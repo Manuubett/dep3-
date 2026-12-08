@@ -1,0 +1,142 @@
+/* Meetings: a private check-in link and QR code for each meeting, and a public check-in page. */
+import { sb, run, rpc } from '../supabase.js';
+import { navigate, render } from '../router.js';
+import { h, card, field, pageHeader, fmtDate, fmtDateTime, toast, withBusy, confirmDialog, openModal, emptyState, select, tableOf, spinner, badge } from '../ui.js';
+import { callout } from '../widgets.js';
+import { allWardsInScope, normalizePhone } from './sms.js';
+
+const checkInUrl = (code) => `${location.origin}${location.pathname}#/checkin/${code}`;
+
+/* ---- QR code (small library, loaded only when needed) ---- */
+let qrReady;
+const loadQR = () => (qrReady ||= new Promise((resolve, reject) => {
+  if (window.qrcode) return resolve(window.qrcode);
+  const s = document.createElement('script'); s.src = new URL('../vendor/qrcode.js', import.meta.url).href;
+  s.onload = () => resolve(window.qrcode); s.onerror = () => { qrReady = null; reject(new Error('Could not load the QR code tool.')); };
+  document.head.append(s);
+}));
+async function qrSvg(text) { const q = (await loadQR())(0, 'M'); q.addData(text); q.make(); return q.createSvgTag({ scalable: true, margin: 2 }); }
+
+/* ================================================================== staff: list */
+export async function meetingsPage() {
+  const { data } = await run(sb.from('v_meetings').select('*').order('meeting_date', { ascending: false }).order('created_at', { ascending: false }).limit(200));
+  const add = h('button', { class: 'btn primary', type: 'button', onclick: newMeetingDialog }, 'New meeting');
+  return h('div', pageHeader('Meetings', 'Give each meeting a check-in code. People scan it, and everyone who checks in lands in the meeting’s group, ready for a thank-you SMS.', add),
+    data.length
+      ? card(null, tableOf(['Meeting', 'Ward', 'Date', 'Checked in', 'Check-in'], data.map((m) => ({
+        cells: [h('b', m.name), m.ward_name, fmtDate(m.meeting_date), String(m.check_in_count), badge(m.status === 'open' ? 'open' : 'closed')],
+        id: m.id })), { onRowClick: (r) => navigate('/meetings/' + r.id) }))
+      : emptyState('No meetings yet', 'Create one before the meeting starts, then show its QR code at the door.', add));
+}
+
+async function newMeetingDialog() {
+  const wards = await allWardsInScope();
+  if (!wards.length) { toast('Your role has no ward to hold a meeting in. Ask a ward or higher administrator.', 'error'); return; }
+  const name = h('input', { required: true, maxlength: 40, placeholder: 'e.g. Kyeni South rally', autocomplete: 'off' });
+  const ward = select(wards.length > 1 ? [{ value: '', label: 'Choose a ward' }, ...wards.map((w) => ({ value: w.id, label: w.name }))] : wards.map((w) => ({ value: w.id, label: w.name })), wards.length > 1 ? '' : wards[0].id, { 'aria-label': 'Ward' });
+  const today = new Date(); const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const date = h('input', { type: 'date', value: iso, required: true });
+  const ok = h('button', { class: 'btn primary', type: 'button' }, 'Create meeting');
+  const dlg = openModal({ title: 'New meeting', body: [field('Meeting name', name), field('Ward', ward), field('Date', date), h('p', { class: 'hint' }, 'A contact group with the same name and date is created for it automatically.')],
+    actions: [h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'), ok] });
+  ok.onclick = () => withBusy(ok, async () => {
+    if (!name.value.trim()) throw new Error('Give the meeting a name.');
+    if (!ward.value) throw new Error('Choose the ward.');
+    const r = await rpc('create_meeting', { p_name: name.value, p_ward: ward.value, p_date: date.value });
+    const row = Array.isArray(r) ? r[0] : r; dlg.close(); toast('Meeting created.', 'success'); navigate('/meetings/' + row.out_id);
+  });
+}
+
+/* ================================================================== staff: one meeting */
+export async function meetingPage({ params }) {
+  const { data: m } = await run(sb.from('v_meetings').select('*').eq('id', params.id).maybeSingle());
+  if (!m) return emptyState('Meeting not found', 'It may belong to another area.', h('a', { class: 'btn', href: '#/meetings' }, 'All meetings'));
+  const url = checkInUrl(m.code); const open = m.status === 'open';
+
+  const count = h('div', { class: 'big-number' }, String(m.check_in_count)); const countLabel = h('div', { class: 'muted' }, m.check_in_count === 1 ? 'person checked in' : 'people checked in');
+  const list = h('div', spinner());
+  async function loadAttendees() {
+    const { data } = await run(sb.from('meeting_check_ins').select('checked_in_at, entered_by, contacts(full_name, phone)').eq('meeting_id', m.id).order('checked_in_at', { ascending: false }).limit(300));
+    const { count: n } = await run(sb.from('meeting_check_ins').select('id', { count: 'exact', head: true }).eq('meeting_id', m.id));
+    count.textContent = String(n || 0); countLabel.textContent = n === 1 ? 'person checked in' : 'people checked in';
+    list.replaceChildren(data.length ? tableOf(['Name', 'Phone', 'Time', 'How'], data.map((c) => ({ cells: [h('b', c.contacts?.full_name || '—'), c.contacts?.phone || '', fmtDateTime(c.checked_in_at), c.entered_by ? 'Entered by staff' : 'Scanned the code'] })))
+      : h('p', { class: 'muted' }, 'Nobody has checked in yet.'));
+  }
+  await loadAttendees();
+  const timer = setInterval(() => { if (!document.body.contains(count)) { clearInterval(timer); return; } loadAttendees().catch(() => {}); }, 10000);
+
+  const qrBox = h('div', { class: 'qr-box', 'aria-label': 'QR code for check-in' }, spinner());
+  qrSvg(url).then((svg) => { qrBox.innerHTML = svg; }).catch((e) => qrBox.replaceChildren(callout('warn', e.message)));
+  const link = h('input', { readonly: true, value: url, onfocus: (e) => e.target.select(), 'aria-label': 'Check-in link' });
+
+  const poster = () => {
+    const w = window.open('', '_blank'); if (!w) { toast('Allow pop-ups to print the poster, or take a screenshot of the code.', 'error'); return; }
+    const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    w.document.write(`<!doctype html><meta charset="utf-8"><title>Check in</title><body style="font-family:system-ui,sans-serif;text-align:center;margin:40px"><h1 style="font-size:44px;margin:0 0 8px">${esc(m.name)}</h1><p style="font-size:22px;margin:0 0 24px">${esc(m.ward_name)} · ${esc(fmtDate(m.meeting_date))}</p><div style="width:min(80vw,520px);margin:0 auto">${qrBox.innerHTML}</div><p style="font-size:30px;margin:24px 0 6px"><b>Scan to check in</b></p><p style="font-size:16px;color:#444">Or type this address: ${esc(url)}</p></body>`);
+    w.document.close(); setTimeout(() => w.print(), 400);
+  };
+
+  const toggle = h('button', { class: 'btn', type: 'button' }, open ? 'Close check-in' : 'Reopen check-in');
+  toggle.onclick = () => withBusy(toggle, async () => {
+    if (open && !(await confirmDialog({ title: 'Close check-in?', message: 'The QR code will stop accepting people. You can reopen it later.', confirmText: 'Close check-in' }))) return;
+    await rpc('set_meeting_status', { p_meeting: m.id, p_open: !open }); toast(open ? 'Check-in closed.' : 'Check-in reopened.', 'success'); render();
+  });
+  const thanks = h('button', { class: 'btn primary', type: 'button', onclick: () => navigate(`/sms/new?group=${encodeURIComponent(m.group_key)}&name=${encodeURIComponent('Thank you - ' + m.name)}`) }, 'Send thank-you SMS');
+  const manual = h('button', { class: 'btn', type: 'button', disabled: !open, onclick: () => staffCheckInDialog(m, loadAttendees) }, 'Check someone in');
+
+  return h('div', h('p', { class: 'crumbs' }, h('a', { href: '#/meetings' }, 'Meetings')),
+    pageHeader(m.name, `${m.ward_name} · ${fmtDate(m.meeting_date)}`, h('div', { class: 'actions' }, manual, toggle, thanks)),
+    !open ? callout('warn', 'Check-in is closed. Nobody new can check in with the code.') : null,
+    h('div', { class: 'grid-2' },
+      card('Check-in code', h('div', { class: 'qr-wrap' }, qrBox), field('Link', link, 'Anyone with this link or code can check in while it is open.'),
+        h('div', { class: 'actions' }, h('button', { class: 'btn small', type: 'button', onclick: async (e) => { try { await navigator.clipboard.writeText(url); e.target.textContent = 'Copied'; } catch { link.select(); } } }, 'Copy link'), h('button', { class: 'btn small', type: 'button', onclick: poster }, 'Print poster'))),
+      card('Who is here', count, countLabel, h('p', { class: 'hint' }, `Everyone who checks in joins the group “${m.group_name || m.group_key}”. When the meeting ends, use Send thank-you SMS.`))),
+    card('Checked in', list));
+}
+
+function staffCheckInDialog(m, after) {
+  const name = h('input', { required: true, autocomplete: 'off', placeholder: 'Full name' }); const phone = h('input', { type: 'tel', required: true, placeholder: '0712 345 678' });
+  const consent = h('input', { type: 'checkbox' });
+  const ok = h('button', { class: 'btn primary', type: 'button' }, 'Check in');
+  const dlg = openModal({ title: 'Check someone in', body: [field('Full name', name), field('Phone number', phone, 'Kenyan mobile, e.g. 0712 345 678'),
+    h('label', { class: 'check' }, consent, h('span', ' They agreed to receive SMS from DEP (ask them before you tick this).'))],
+    actions: [h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close'), ok] });
+  ok.onclick = () => withBusy(ok, async () => {
+    if (!name.value.trim()) throw new Error('Enter the person’s name.');
+    if (!normalizePhone(phone.value)) throw new Error('Enter a valid Kenyan phone number, such as 0712 345 678.');
+    if (!consent.checked) throw new Error('Tick the box once they have agreed to receive messages.');
+    await rpc('meeting_check_in', { p_code: m.code, p_name: name.value, p_phone: phone.value, p_consent: true, p_by_staff: true });
+    toast(`${name.value.trim()} checked in.`, 'success'); name.value = ''; phone.value = ''; consent.checked = false; name.focus(); after();
+  });
+}
+
+/* ================================================================== public: check-in form */
+export async function checkInPage({ params }) {
+  let info = null;
+  try { const r = await rpc('meeting_public_info', { p_code: params.code }); info = Array.isArray(r) ? r[0] : r; } catch { /* shown below */ }
+  const wrap = (...kids) => h('div', { class: 'auth-card checkin' }, ...kids);
+  if (!info) return wrap(h('h1', 'Check-in link not found'), h('p', 'This link is not valid. Ask the organiser for the code at the meeting.'));
+  if (!info.out_open) return wrap(h('h1', info.out_name), h('p', 'Check-in for this meeting is closed. Thank you for coming.'));
+
+  const name = h('input', { required: true, autocomplete: 'name', maxlength: 80 }); const phone = h('input', { type: 'tel', required: true, autocomplete: 'tel', inputmode: 'tel', placeholder: '0712 345 678' });
+  const consent = h('input', { type: 'checkbox' });
+  const err = h('div', { role: 'alert' });
+  const go = h('button', { class: 'btn primary block', type: 'submit' }, 'Check me in');
+  const form = h('form', { novalidate: true },
+    field('Your full name', name), field('Your phone number', phone, 'The number you use on SMS, e.g. 0712 345 678'),
+    h('label', { class: 'check' }, consent, h('span', ' I agree that the Devolution Empowerment Party may send me SMS messages, including about this meeting. I can ask to stop at any time.')),
+    err, go);
+  const card1 = wrap(h('h1', info.out_name), h('p', { class: 'muted' }, `${info.out_ward} · ${fmtDate(info.out_date)}`), h('p', 'Check in so we can say thank you after the meeting.'), form);
+  form.addEventListener('submit', (e) => { e.preventDefault(); withBusy(go, async () => {
+    err.replaceChildren();
+    try {
+      if (!name.value.trim()) throw new Error('Enter your name.');
+      if (!normalizePhone(phone.value)) throw new Error('Enter a valid Kenyan phone number, such as 0712 345 678.');
+      if (!consent.checked) throw new Error('Tick the box to agree to receive messages.');
+      await rpc('meeting_check_in', { p_code: params.code, p_name: name.value, p_phone: phone.value, p_consent: true, p_by_staff: false });
+    } catch (ex) { err.replaceChildren(callout('warn', ex.message)); return; }
+    const again = h('button', { class: 'btn', type: 'button', onclick: () => render() }, 'Check in another person');
+    card1.replaceChildren(h('h1', 'You are checked in'), h('p', `Thank you, ${name.value.trim().split(/\s+/)[0]}. Welcome to ${info.out_name}.`), again);
+  }); });
+  return card1;
+}
