@@ -361,12 +361,14 @@ export function createDemoClient() {
       const nm = String(a.p_name || '').trim(); if (nm.length < 2 || nm.length > 80) throw err('Enter your name');
       const ph = phoneOf(a.p_phone); if (!ph) throw err('Enter a valid Kenyan phone number, for example 0712 345 678');
       if (a.p_consent !== true) throw err('Tick the box to agree to receive messages');
+      const idd = String(a.p_id_number || '').replace(/\D/g, ''); if (idd && (idd.length < 6 || idd.length > 9)) throw err('Enter the ID number using digits only (6 to 9 digits), or leave it empty');
+      const pst = String(a.p_polling_station || '').trim().slice(0, 80) || null;
       let ward = m.ward_id || null;
       if (!ward && a.p_ward) { const u = unitById(a.p_ward); if (!u || u.unit_type !== 'ward' || !within(u.id, m.scope_unit_id)) throw err('Choose your ward from the list'); ward = u.id; }
       let c = db.contacts.find((x) => x.phone === ph && !x.deleted_at);
-      if (!c) { c = { id: id('ct'), full_name: nm, phone: ph, ward_id: ward, polling_station: null, consent_status: 'opted_in', opted_out_at: null, source: 'meeting check-in', notes: null, created_by: a.p_by_staff ? me : null, deleted_at: null, created_at: new Date().toISOString(), groups: [m.group_key] }; db.contacts.push(c); }
-      else { c.groups = [...new Set([...(c.groups || []), m.group_key])]; if (c.consent_status === 'unknown') c.consent_status = 'opted_in'; if (!c.ward_id) c.ward_id = ward; }
-      if (!db.meeting_check_ins.some((x) => x.meeting_id === m.id && x.contact_id === c.id)) db.meeting_check_ins.push({ id: id('chk'), meeting_id: m.id, contact_id: c.id, entered_by: a.p_by_staff ? me : null, checked_in_at: new Date().toISOString() });
+      if (!c) { c = { id: id('ct'), full_name: nm, phone: ph, ward_id: ward, polling_station: pst, consent_status: 'opted_in', opted_out_at: null, source: 'meeting check-in', notes: null, created_by: a.p_by_staff ? me : null, deleted_at: null, created_at: new Date().toISOString(), groups: [m.group_key] }; db.contacts.push(c); }
+      else { c.groups = [...new Set([...(c.groups || []), m.group_key])]; if (c.consent_status === 'unknown') c.consent_status = 'opted_in'; if (!c.ward_id) c.ward_id = ward; if (!c.polling_station) c.polling_station = pst; }
+      if (!db.meeting_check_ins.some((x) => x.meeting_id === m.id && x.contact_id === c.id)) db.meeting_check_ins.push({ id: id('chk'), meeting_id: m.id, contact_id: c.id, entered_by: a.p_by_staff ? me : null, id_number: idd || null, checked_in_at: new Date().toISOString() });
       return { ok: true, meeting: m.name };
     },
     add_contacts_to_group(a) {
