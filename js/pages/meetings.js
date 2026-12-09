@@ -58,10 +58,10 @@ export async function meetingPage({ params }) {
   const count = h('div', { class: 'big-number' }, String(m.check_in_count)); const countLabel = h('div', { class: 'muted' }, m.check_in_count === 1 ? 'person checked in' : 'people checked in');
   const list = h('div', spinner());
   async function loadAttendees() {
-    const { data } = await run(sb.from('meeting_check_ins').select('checked_in_at, entered_by, contacts(full_name, phone)').eq('meeting_id', m.id).order('checked_in_at', { ascending: false }).limit(300));
+    const { data } = await run(sb.from('meeting_check_ins').select('checked_in_at, entered_by, id_number, contacts(full_name, phone, polling_station)').eq('meeting_id', m.id).order('checked_in_at', { ascending: false }).limit(300));
     const { count: n } = await run(sb.from('meeting_check_ins').select('id', { count: 'exact', head: true }).eq('meeting_id', m.id));
     count.textContent = String(n || 0); countLabel.textContent = n === 1 ? 'person checked in' : 'people checked in';
-    list.replaceChildren(data.length ? tableOf(['Name', 'Phone', 'Time', 'How'], data.map((c) => ({ cells: [h('b', c.contacts?.full_name || '—'), c.contacts?.phone || '', fmtDateTime(c.checked_in_at), c.entered_by ? 'Entered by staff (visitor book)' : 'Scanned the code'] })))
+    list.replaceChildren(data.length ? tableOf(['Name', 'Phone', 'ID number', 'Polling station', 'Time', 'How'], data.map((c) => ({ cells: [h('b', c.contacts?.full_name || '—'), c.contacts?.phone || '', c.id_number || '—', c.contacts?.polling_station || '—', fmtDateTime(c.checked_in_at), c.entered_by ? 'Entered by staff (visitor book)' : 'Scanned the code'] })))
       : h('p', { class: 'muted' }, 'Nobody has checked in yet.'));
   }
   await loadAttendees();
@@ -105,8 +105,8 @@ function printVisitorBook(m) {
   const w = window.open('', '_blank'); if (!w) { toast('Allow pop-ups to print the visitor book.', 'error'); return; }
   const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const allWards = m.ward_name === 'All wards';
-  const rows = Array.from({ length: 22 }, (_, i) => `<tr><td>${i + 1}</td><td></td><td></td>${allWards ? '<td></td>' : ''}</tr>`).join('');
-  w.document.write(`<!doctype html><meta charset="utf-8"><title>Visitor book</title><style>body{font-family:system-ui,sans-serif;margin:24px}h1{font-size:24px;margin:0}p{margin:4px 0 12px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #333;padding:0 8px;height:32px;text-align:left;font-size:13px}th{background:#eee;height:auto;padding:6px 8px}td:first-child{width:28px;text-align:center}.c{font-size:12px;border:1px solid #333;padding:8px;margin-bottom:12px}</style><body><h1>${esc(m.name)} · visitor book</h1><p>${allWards ? '' : esc(m.ward_name) + ' · '}${esc(fmtDate(m.meeting_date))}</p><div class="c"><b>Please read:</b> ${esc(CONSENT_LINE)}</div><table><tr><th>#</th><th>Full name</th><th>Phone number</th>${allWards ? '<th>Ward</th>' : ''}</tr>${rows}</table></body>`);
+  const rows = Array.from({ length: 22 }, (_, i) => `<tr><td>${i + 1}</td><td></td><td></td><td></td><td></td>${allWards ? '<td></td>' : ''}</tr>`).join('');
+  w.document.write(`<!doctype html><meta charset="utf-8"><title>Visitor book</title><style>body{font-family:system-ui,sans-serif;margin:24px}h1{font-size:24px;margin:0}p{margin:4px 0 12px}table{border-collapse:collapse;width:100%}th,td{border:1px solid #333;padding:0 8px;height:32px;text-align:left;font-size:13px}th{background:#eee;height:auto;padding:6px 8px}td:first-child{width:28px;text-align:center}.c{font-size:12px;border:1px solid #333;padding:8px;margin-bottom:12px}</style><body><h1>${esc(m.name)} · visitor book</h1><p>${allWards ? '' : esc(m.ward_name) + ' · '}${esc(fmtDate(m.meeting_date))}</p><div class="c"><b>Please read:</b> ${esc(CONSENT_LINE)}</div><table><tr><th>#</th><th>Full name</th><th>Phone number</th><th>ID number</th><th>Polling station</th>${allWards ? '<th>Ward</th>' : ''}</tr>${rows}</table></body>`);
   w.document.close(); setTimeout(() => w.print(), 400);
 }
 
@@ -118,8 +118,9 @@ async function visitorBookDialog(m, after) {
   const addRow = () => {
     const name = h('input', { autocomplete: 'off', placeholder: 'Full name', 'aria-label': 'Full name' }); const phone = h('input', { type: 'tel', placeholder: '0712 345 678', 'aria-label': 'Phone number' });
     const ward = wards.length ? select([{ value: '', label: 'Ward' }, ...wards.map((x) => ({ value: x.out_id, label: x.out_name }))], '', { 'aria-label': 'Ward' }) : null;
-    const note = h('td', { class: 'muted' }); const tr = h('tr', h('td', name), h('td', phone), ...(ward ? [h('td', ward)] : []), note);
-    rows.push({ name, phone, ward, note, tr }); body.append(tr);
+    const idn = h('input', { inputmode: 'numeric', placeholder: 'ID number', 'aria-label': 'ID number' }); const ps = h('input', { placeholder: 'Polling station', 'aria-label': 'Polling station' });
+    const note = h('td', { class: 'muted' }); const tr = h('tr', h('td', name), h('td', phone), h('td', idn), h('td', ps), ...(ward ? [h('td', ward)] : []), note);
+    rows.push({ name, phone, idn, ps, ward, note, tr }); body.append(tr);
   };
   for (let i = 0; i < 8; i++) addRow();
   const consent = h('input', { type: 'checkbox' });
@@ -127,7 +128,7 @@ async function visitorBookDialog(m, after) {
   const more = h('button', { class: 'btn small', type: 'button', onclick: () => { for (let i = 0; i < 5; i++) addRow(); } }, 'Add 5 more rows');
   const dlg = openModal({ title: 'Enter from visitor book', body: [
     h('p', { class: 'hint' }, 'Type the people who wrote their details in the visitor book. Leave unused rows empty.'),
-    h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, h('thead', h('tr', h('th', 'Name'), h('th', 'Phone'), ...(wards.length ? [h('th', 'Ward')] : []), h('th', ''))), body)), more,
+    h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, h('thead', h('tr', h('th', 'Name'), h('th', 'Phone'), h('th', 'ID number'), h('th', 'Polling station'), ...(wards.length ? [h('th', 'Ward')] : []), h('th', ''))), body)), more,
     h('label', { class: 'check' }, consent, h('span', ' Everyone listed signed the visitor book, which carries the line agreeing to receive SMS from DEP.'))],
     actions: [h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close'), ok] });
   ok.onclick = () => withBusy(ok, async () => {
@@ -138,7 +139,7 @@ async function visitorBookDialog(m, after) {
     for (const r of todo) {
       try {
         if (!normalizePhone(r.phone.value)) throw new Error('Check the phone number');
-        await rpc('meeting_check_in', { p_code: m.code, p_name: r.name.value, p_phone: r.phone.value, p_consent: true, p_by_staff: true, p_ward: r.ward && r.ward.value ? r.ward.value : null });
+        await rpc('meeting_check_in', { p_code: m.code, p_name: r.name.value, p_phone: r.phone.value, p_consent: true, p_by_staff: true, p_ward: r.ward && r.ward.value ? r.ward.value : null, p_id_number: r.idn.value, p_polling_station: r.ps.value });
         r.tr.remove(); rows.splice(rows.indexOf(r), 1); done++;
       } catch (ex) { r.note.textContent = ex.message; r.note.style.color = 'var(--danger, #b3261e)'; failed++; }
     }
@@ -151,18 +152,19 @@ async function visitorBookDialog(m, after) {
 function staffCheckInDialog(m, after) {
   const name = h('input', { required: true, autocomplete: 'off', placeholder: 'Full name' }); const phone = h('input', { type: 'tel', required: true, placeholder: '0712 345 678' });
   const consent = h('input', { type: 'checkbox' });
+  const idn = h('input', { inputmode: 'numeric', autocomplete: 'off', placeholder: 'Optional' }); const ps = h('input', { autocomplete: 'off', placeholder: 'Optional, e.g. Kyeni Primary School' });
   const wardSel = m.ward_id ? null : select([{ value: '', label: 'Not given' }], '', { 'aria-label': 'Ward' });
   if (wardSel) rpc('meeting_public_wards', { p_code: m.code }).then((ws) => (ws || []).forEach((w) => wardSel.append(h('option', { value: w.out_id }, w.out_name)))).catch(() => {});
   const ok = h('button', { class: 'btn primary', type: 'button' }, 'Check in');
-  const dlg = openModal({ title: 'Check someone in', body: [field('Full name', name), field('Phone number', phone, 'Kenyan mobile, e.g. 0712 345 678'), ...(wardSel ? [field('Their ward', wardSel)] : []),
+  const dlg = openModal({ title: 'Check someone in', body: [field('Full name', name), field('Phone number', phone, 'Kenyan mobile, e.g. 0712 345 678'), field('ID number', idn), field('Polling station', ps), ...(wardSel ? [field('Their ward', wardSel)] : []),
     h('label', { class: 'check' }, consent, h('span', ' They agreed to receive SMS from DEP (ask them before you tick this).'))],
     actions: [h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Close'), ok] });
   ok.onclick = () => withBusy(ok, async () => {
     if (!name.value.trim()) throw new Error('Enter the person’s name.');
     if (!normalizePhone(phone.value)) throw new Error('Enter a valid Kenyan phone number, such as 0712 345 678.');
     if (!consent.checked) throw new Error('Tick the box once they have agreed to receive messages.');
-    await rpc('meeting_check_in', { p_code: m.code, p_name: name.value, p_phone: phone.value, p_consent: true, p_by_staff: true, p_ward: wardSel && wardSel.value ? wardSel.value : null });
-    toast(`${name.value.trim()} checked in.`, 'success'); name.value = ''; phone.value = ''; consent.checked = false; name.focus(); after();
+    await rpc('meeting_check_in', { p_code: m.code, p_name: name.value, p_phone: phone.value, p_consent: true, p_by_staff: true, p_ward: wardSel && wardSel.value ? wardSel.value : null, p_id_number: idn.value, p_polling_station: ps.value });
+    toast(`${name.value.trim()} checked in.`, 'success'); name.value = ''; phone.value = ''; idn.value = ''; ps.value = ''; consent.checked = false; name.focus(); after();
   });
 }
 
@@ -178,10 +180,11 @@ export async function checkInPage({ params }) {
   const consent = h('input', { type: 'checkbox' });
   let wardList = []; if (info.out_ward === 'All wards') { try { wardList = (await rpc('meeting_public_wards', { p_code: params.code })) || []; } catch { /* the ward is optional */ } }
   const wardSel = wardList.length ? select([{ value: '', label: 'Choose your ward' }, ...wardList.map((w) => ({ value: w.out_id, label: w.out_name }))], '', { 'aria-label': 'Your ward' }) : null;
+  const idn = h('input', { inputmode: 'numeric', autocomplete: 'off' }); const ps = h('input', { autocomplete: 'off', maxlength: 80 });
   const err = h('div', { role: 'alert' });
   const go = h('button', { class: 'btn primary block', type: 'submit' }, 'Check me in');
   const form = h('form', { novalidate: true },
-    field('Your full name', name), field('Your phone number', phone, 'The number you use on SMS, e.g. 0712 345 678'), ...(wardSel ? [field('Your ward', wardSel, 'Optional')] : []),
+    field('Your full name', name), field('Your phone number', phone, 'The number you use on SMS, e.g. 0712 345 678'), ...(wardSel ? [field('Your ward', wardSel, 'Optional')] : []), field('Polling station', ps, 'Optional, where you vote'), field('ID number', idn, 'Optional. Used only to confirm who attended.'),
     h('label', { class: 'check' }, consent, h('span', ' I agree that the Devolution Empowerment Party may send me SMS messages, including about this meeting. I can ask to stop at any time.')),
     err, go);
   const card1 = wrap(h('h1', info.out_name), h('p', { class: 'muted' }, `${info.out_ward === 'All wards' ? '' : info.out_ward + ' · '}${fmtDate(info.out_date)}`), h('p', 'Check in so we can say thank you after the meeting.'), form);
@@ -191,7 +194,7 @@ export async function checkInPage({ params }) {
       if (!name.value.trim()) throw new Error('Enter your name.');
       if (!normalizePhone(phone.value)) throw new Error('Enter a valid Kenyan phone number, such as 0712 345 678.');
       if (!consent.checked) throw new Error('Tick the box to agree to receive messages.');
-      await rpc('meeting_check_in', { p_code: params.code, p_name: name.value, p_phone: phone.value, p_consent: true, p_by_staff: false, p_ward: wardSel && wardSel.value ? wardSel.value : null });
+      await rpc('meeting_check_in', { p_code: params.code, p_name: name.value, p_phone: phone.value, p_consent: true, p_by_staff: false, p_ward: wardSel && wardSel.value ? wardSel.value : null, p_id_number: idn.value, p_polling_station: ps.value });
     } catch (ex) { err.replaceChildren(callout('warn', ex.message)); return; }
     const again = h('button', { class: 'btn', type: 'button', onclick: () => render() }, 'Check in another person');
     card1.replaceChildren(h('h1', 'You are checked in'), h('p', `Thank you, ${name.value.trim().split(/\s+/)[0]}. Welcome to ${info.out_name}.`), again);
