@@ -315,6 +315,8 @@ export function createDemoClient() {
   const phoneOf = (p) => { const d = String(p ?? '').replace(/\D/g, ''); if (/^254[17]\d{8}$/.test(d)) return '+' + d; if (/^0[17]\d{8}$/.test(d)) return '+254' + d.slice(1); if (/^[17]\d{8}$/.test(d)) return '+254' + d; return null; };
   const wardOk = (w, d = 'contacts') => (w ? canFor(w, d) : isNatFor(d));
   Object.assign(rpcs, {
+    record_backup_download(a) { if (!isNat()) throw err('Not allowed', '42501'); audit('backup_download', 'backup', null, a.p_summary || {}); },
+    last_backup_download() { if (!isNat()) throw err('Not allowed', '42501'); const r = db.audit_logs.filter((x) => x.action === 'backup_download'); return r.length ? r[r.length - 1].created_at : null; },
     add_contact(a) {
       if (!duty('contacts').length) throw err('Administrators only', '42501');
       const ph = phoneOf(a.p_phone); if (!ph) throw err('Enter a valid Kenyan phone number, e.g. 0712 345 678');
