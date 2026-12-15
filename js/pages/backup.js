@@ -8,11 +8,12 @@ const TABLES = [
   ['individual_members', 'Individual members', ['national_id_encrypted', 'national_id_hash']], ['organizations', 'Member organisations'],
   ['membership_applications', 'Membership applications'], ['memberships', 'Memberships'],
   ['contact_groups', 'Contact groups'], ['contacts', 'Contacts'], ['meetings', 'Meetings'], ['meeting_check_ins', 'Meeting attendance'],
-  ['sms_campaigns', 'SMS campaigns'], ['sms_messages', 'SMS messages'], ['system_settings', 'Settings'], ['audit_logs', 'Audit log'],
+  ['sms_campaigns', 'SMS campaigns'], ['sms_messages', 'SMS messages'], ['system_settings', 'Settings'], ['assets', 'Assets'], ['event_records', 'Event records'], ['staff_records', 'Staff records'], ['audit_logs', 'Audit log'],
 ];
 const CHUNK = 1000;
 
 async function fetchAll(table) {
+  if (table === 'staff_records') { const d = await rpc('export_staff_records'); return Array.isArray(d) ? d : []; }
   const rows = [];
   for (let from = 0; ; from += CHUNK) {
     const { data } = await run(sb.from(table).select('*').range(from, from + CHUNK - 1));
