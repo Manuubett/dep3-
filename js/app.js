@@ -8,6 +8,7 @@ import * as member from './pages/member.js';
 import * as admin from './pages/admin.js';
 import * as sms from './pages/sms.js';
 import * as meet from './pages/meetings.js';
+import { backupPage } from './pages/backup.js';
 
 const app = document.getElementById('app');
 let kind = null; let view = null; let navEl = null; let shellEl = null;
@@ -29,7 +30,7 @@ function navLinks() {
     if (can('contacts') || can('sms')) items.push({ group: 'Messaging' });
     if (can('contacts')) items.push({ href: '/contacts', icon: 'book', label: 'Contacts' }, { href: '/meetings', icon: 'calendar', label: 'Meetings' });
     if (can('sms')) items.push({ href: '/sms/new', icon: 'send', label: 'Send SMS' }, { href: '/sms', icon: 'inbox', label: 'SMS history' });
-    if (isNational()) items.push({ group: 'Party' }, { href: '/structure', icon: 'tree', label: 'Party structure' }, { href: '/settings', icon: 'cog', label: 'Settings' }, { href: '/audit', icon: 'users', label: 'Audit log' });
+    if (isNational()) items.push({ group: 'Party' }, { href: '/structure', icon: 'tree', label: 'Party structure' }, { href: '/settings', icon: 'cog', label: 'Settings' }, { href: '/audit', icon: 'users', label: 'Audit log' }, { href: '/backup', icon: 'inbox', label: 'Backups' });
   }
   return items.filter((i) => !i.hide);
 }
@@ -108,6 +109,7 @@ route('/structure', admin.structurePage, nat);
 route('/structure/:id', admin.structurePage, nat);
 route('/settings', admin.settingsPage, nat);
 route('/audit', admin.auditPage, nat);
+route('/backup', backupPage, nat);
 
 sb.auth.onAuthStateChange((ev) => {
   if (ev === 'PASSWORD_RECOVERY') navigate('/reset-password');
