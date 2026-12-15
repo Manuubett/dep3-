@@ -83,7 +83,7 @@ function seed() {
   const CT = people.map(([full_name, ph, ward_id, polling_station], i) => ({ id: 'ct-' + i, full_name, phone: '+254' + ph.slice(1), ward_id, polling_station, consent_status: i === 6 ? 'opted_out' : 'unknown', opted_out_at: null, source: 'import', deleted_at: null, created_at: ago(3), updated_at: ago(3) }));
   const GRP = [['citizens','Citizens'],['members','Members'],['council','Council'],['board','Board'],['women','Women'],['youth','Youth']].map(([key, name]) => ({ key, name, created_by: null, created_at: ago(5) }));
   CT.forEach((c, i) => { c.groups = i % 3 === 0 ? ['women'] : i % 3 === 1 ? ['youth', 'members'] : ['citizens']; });
-  return { contact_groups: GRP, contacts: CT, meetings: [], meeting_check_ins: [], sms_campaigns: [], sms_messages: [], profiles: P, system_settings: SET, organizational_units: U, admin_role_assignments: A, admin_invite_permissions: PERM, admin_invitations: [], individual_members: M, organizations: O, organization_representatives: R,
+  return { contact_groups: GRP, contacts: CT, meetings: [], meeting_check_ins: [], staff_records: [], assets: [], event_records: [], sms_campaigns: [], sms_messages: [], profiles: P, system_settings: SET, organizational_units: U, admin_role_assignments: A, admin_invite_permissions: PERM, admin_invitations: [], individual_members: M, organizations: O, organization_representatives: R,
     membership_applications: APPS, documents: DOCS, membership_approvals: APPR, memberships: MS, notifications: NOTES, audit_logs: AUD };
 }
 
@@ -106,6 +106,8 @@ const REL = {
   admin_invitations: { organizational_units: ['organizational_units', 'organizational_unit_id'] },
   organization_representatives: { individual_members: ['individual_members', 'individual_member_id'] },
   meeting_check_ins: { contacts: ['contacts', 'contact_id'] },
+  event_records: { organizational_units: ['organizational_units', 'unit_id'] },
+  assets: { organizational_units: ['organizational_units', 'location_unit_id'] },
 };
 
 function splitTop(s) {
@@ -159,6 +161,7 @@ export function createDemoClient() {
     contact_groups: () => duty('contacts').length > 0,
     contacts: (r) => !r.deleted_at && duty('contacts').length > 0 && (r.ward_id ? canFor(r.ward_id, 'contacts') : isNatFor('contacts')),
     meetings: (r) => duty('contacts').length > 0 && canFor(r.scope_unit_id, 'contacts'),
+    assets: () => isNat(), staff_records: () => false, event_records: (r) => duty('contacts').length > 0 && canFor(r.unit_id, 'contacts'),
     meeting_check_ins: (r) => { const m = db.meetings.find((x) => x.id === r.meeting_id); return !!m && duty('contacts').length > 0 && canFor(m.scope_unit_id, 'contacts'); },
     sms_campaigns: (r) => (r.created_by === me && duty('sms').length > 0) || isNatFor('sms'), sms_messages: (r) => { const c = db.sms_campaigns.find((x) => x.id === r.campaign_id); return !!c && ((c.created_by === me && duty('sms').length > 0) || isNatFor('sms')); },
   };
@@ -315,6 +318,19 @@ export function createDemoClient() {
   const phoneOf = (p) => { const d = String(p ?? '').replace(/\D/g, ''); if (/^254[17]\d{8}$/.test(d)) return '+' + d; if (/^0[17]\d{8}$/.test(d)) return '+254' + d.slice(1); if (/^[17]\d{8}$/.test(d)) return '+254' + d; return null; };
   const wardOk = (w, d = 'contacts') => (w ? canFor(w, d) : isNatFor(d));
   Object.assign(rpcs, {
+    list_staff_records() { if (!isNat()) throw err('Not allowed', '42501'); return db.staff_records.map((s) => ({ id: s.id, full_name: s.full_name, job_title: s.job_title, department: s.department, status: s.status })); },
+    view_staff_record(a) { if (!isNat()) throw err('Not allowed', '42501'); audit('view_staff_record', 'staff_records', a.p_id, {}); return db.staff_records.filter((s) => s.id === a.p_id); },
+    export_staff_records() { if (!isNat()) throw err('Not allowed', '42501'); audit('export_staff_records', 'staff_records', null, {}); return db.staff_records.slice(); },
+    save_staff_record(a) { if (!isNat()) throw err('Not allowed', '42501'); const d = a.p_data || {}; if ((d.full_name || '').trim().length < 2) throw err('Enter the staff member\'s name'); if ((d.job_title || '').trim().length < 2) throw err('Enter the job title');
+      const rec = { full_name: d.full_name.trim(), job_title: d.job_title.trim(), department: d.department || null, responsibilities: d.responsibilities || null, phone: d.phone || null, email: d.email || null, work_unit_id: d.work_unit_id || null, status: d.status || 'active', start_date: d.start_date || null, end_date: d.end_date || null, notes: d.notes || null };
+      let r = a.p_id && db.staff_records.find((x) => x.id === a.p_id); if (r) Object.assign(r, rec); else { r = { id: id('st'), ...rec }; db.staff_records.push(r); } audit(a.p_id ? 'update_staff_record' : 'create_staff_record', 'staff_records', r.id, {}); return r.id; },
+    save_asset(a) { if (!isNat()) throw err('Not allowed', '42501'); const d = a.p_data || {}; if ((d.name || '').trim().length < 2) throw err('Enter the item name'); const q = d.quantity === '' || d.quantity == null ? 1 : Number(d.quantity); if (!(q >= 0 && q <= 100000)) throw err('Enter a quantity from 0 to 100000');
+      const rec = { name: d.name.trim(), category: d.category || 'other', serial_number: d.serial_number || null, quantity: q, condition: d.condition || 'good', status: d.status || 'in_use', holder_name: d.holder_name || null, location_unit_id: d.location_unit_id || null, purchase_date: d.purchase_date || null, value_kes: d.value_kes === '' || d.value_kes == null ? null : Number(d.value_kes), notes: d.notes || null };
+      let r = a.p_id && db.assets.find((x) => x.id === a.p_id); if (r) Object.assign(r, rec); else { r = { id: id('as'), asset_tag: 'AST-' + String(db.assets.length + 1).padStart(4, '0'), ...rec }; db.assets.push(r); } audit(a.p_id ? 'update_asset' : 'create_asset', 'assets', r.id, {}); return r.id; },
+    save_event_record(a) { if (!duty('contacts').length) throw err('Not allowed', '42501'); const d = a.p_data || {}; if ((d.title || '').trim().length < 2) throw err('Enter the event title'); if (!d.event_date) throw err('Choose the date');
+      if (!d.unit_id || !canFor(d.unit_id, 'contacts')) throw err('That area is outside your area', '42501');
+      const rec = { title: d.title.trim(), event_type: d.event_type || 'meeting', event_date: d.event_date, venue: d.venue || null, unit_id: d.unit_id, meeting_id: d.meeting_id || null, attendance_count: d.attendance_count === '' || d.attendance_count == null ? null : Number(d.attendance_count), status: d.status || 'held', summary: d.summary || null, actions: d.actions || null };
+      let r = a.p_id && db.event_records.find((x) => x.id === a.p_id); if (r) Object.assign(r, rec); else { r = { id: id('ev'), ...rec }; db.event_records.push(r); } audit(a.p_id ? 'update_event_record' : 'create_event_record', 'event_records', r.id, {}); return r.id; },
     record_backup_download(a) { if (!isNat()) throw err('Not allowed', '42501'); audit('backup_download', 'backup', null, a.p_summary || {}); },
     last_backup_download() { if (!isNat()) throw err('Not allowed', '42501'); const r = db.audit_logs.filter((x) => x.action === 'backup_download'); return r.length ? r[r.length - 1].created_at : null; },
     add_contact(a) {
