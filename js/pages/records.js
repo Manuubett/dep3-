@@ -49,10 +49,10 @@ function searchList({ headers, items, rowOf, haystack, onRowClick, filters = [],
 }
 
 /* ================================================================== event records */
-const EVENT_TYPES = ['meeting', 'rally', 'training', 'outreach', 'agm', 'other'];
+const EVENT_TYPES = ['meeting', 'rally', 'training', 'outreach', 'mobilisation', 'community', 'agm', 'other'];
 export async function eventsPage() {
   const root = await singleScopeRoot(); const wards = await allWardsInScope();
-  const { data } = await run(sb.from('event_records').select('*, organizational_units(name, unit_type)').order('event_date', { ascending: false }).limit(300));
+  const { data } = await run(sb.from('event_records').select('*, organizational_units(name, unit_type)').order('event_date', { ascending: false, nullsFirst: false }).limit(300));
   const ids = data.map((e) => e.meeting_id).filter(Boolean); const counts = {};
   if (ids.length) { const { data: ms } = await run(sb.from('v_meetings').select('id,check_in_count').in('id', ids)); ms.forEach((m) => { counts[m.id] = m.check_in_count; }); }
   const { data: meetings } = await run(sb.from('v_meetings').select('id,name,meeting_date').order('meeting_date', { ascending: false }).limit(100));
@@ -65,11 +65,12 @@ export async function eventsPage() {
       ['status', 'Status', 'select', opt(['planned', 'held', 'cancelled'])], ['summary', 'Summary or minutes', 'textarea'], ['actions', 'Actions agreed', 'textarea']],
     save: (id, d) => rpc('save_event_record', { p_id: id, p_data: d }), done: () => render() });
   const add = h('button', { class: 'btn primary', type: 'button', onclick: () => form() }, 'Add event record');
-  return h('div', pageHeader('Event records', 'Meetings, rallies, trainings and the AGM: when and where they were held, who came and what was agreed.', add),
+  const imp = h('button', { class: 'btn', type: 'button', onclick: importEventsDialog }, 'Import from Excel');
+  return h('div', pageHeader('Event records', 'Meetings, rallies, trainings, community events and the AGM: when and where they were held, who came and what was agreed.', imp, add),
     data.length ? searchList({ noun: 'events', items: data, headers: ['Date', 'Event', 'Type', 'Area', 'Attended', 'Status'], onRowClick: (r) => form(r.raw),
       haystack: (e) => [e.title, e.venue, e.event_type, label(e.event_type), e.organizational_units?.name, e.summary, e.actions, e.event_date].join(' '),
       filters: [{ label: 'All types', get: (e) => e.event_type, show: label }, { label: 'All statuses', get: (e) => e.status, show: humanize }],
-      rowOf: (e) => ({ cells: [fmtDate(e.event_date), h('b', e.title), label(e.event_type), e.organizational_units?.unit_type === 'national' ? 'Party HQ' : e.organizational_units?.name || '', e.meeting_id && counts[e.meeting_id] != null ? `${counts[e.meeting_id]} (check-in)` : e.attendance_count ?? '—', badge(e.status)], raw: e }) }) : emptyState('No event records yet', 'Add a record after each meeting or activity so the party keeps a history.', add));
+      rowOf: (e) => ({ cells: [e.event_date ? fmtDate(e.event_date) : 'Date not recorded', h('b', e.title), label(e.event_type), e.organizational_units?.unit_type === 'national' ? 'Party HQ' : e.organizational_units?.name || '', e.meeting_id && counts[e.meeting_id] != null ? `${counts[e.meeting_id]} (check-in)` : e.attendance_count ?? '—', badge(e.status)], raw: e }) }) : emptyState('No event records yet', 'Add a record after each meeting or activity, or import your events list from Excel or CSV with the columns Event and Ward (Date is optional).', h('div', { class: 'actions' }, imp, add)));
 }
 
 /* ================================================================== staff records (restricted) */
@@ -146,5 +147,45 @@ function importAssetsDialog() {
       const res = await rpc('import_assets', { p_rows: items.slice(i, i + 500).map(({ flagged, ...r }) => r) }); const x = Array.isArray(res) ? res[0] : res; added += x.out_inserted; skipped += x.out_skipped;
     }
     dlg.close(); toast(`${added} items added${skipped ? `, ${skipped} skipped because they were already there` : ''}.`, 'success'); render();
+  });
+}
+
+/* ---- import an events list from Excel or CSV ---- */
+const EVENT_GUESS = [['community', /burial|funeral|wedding|thanksgiving|church|candle|memorial|birthday|goat/], ['mobilisation', /mobili[sz]ation|recruit/], ['rally', /rally|campaign/], ['training', /training|practice|workshop|seminar/], ['outreach', /tree planting|cleaning|marathon|clean[- ]?up|donation|visit|hosting|madaraka|day\b/], ['meeting', /meeting|baraza|forum|caucus/]];
+const guessEvent = (n) => (EVENT_GUESS.find(([, re]) => re.test(n.toLowerCase())) || ['other'])[0];
+function isoDate(v) {
+  const t = String(v ?? '').trim(); if (!t) return '';
+  let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = t.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})$/); if (m) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  const d = new Date(t); return Number.isNaN(+d) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function toEvents(rows) {
+  return rows.map((r) => { const title = pick(r, /^event|title|activity|name|description/).replace(/\s+/g, ' ').trim(); return { title, ward: pick(r, /ward/).trim(), event_type: guessEvent(title), event_date: isoDate(pick(r, /date/)) }; }).filter((e) => e.title);
+}
+function importEventsDialog() {
+  const file = h('input', { type: 'file', accept: '.xlsx,.xls,.csv' }); const out = h('div'); let items = [];
+  const go = h('button', { class: 'btn primary', type: 'button', disabled: true }, 'Import events');
+  const dlg = openModal({ title: 'Import events from Excel or CSV', wide: true, body: [h('p', { class: 'hint' }, 'Use columns named Event and Ward. Date is optional. The ward must match a ward name in the system. Events already recorded with the same name, ward and date are skipped.'), field('File', file), out],
+    actions: [h('button', { class: 'btn', type: 'button', onclick: () => dlg.close() }, 'Cancel'), go] });
+  file.onchange = async () => {
+    out.replaceChildren(); go.disabled = true;
+    try { items = toEvents(await readSheet(file.files[0])); } catch (e) { out.append(h('p', { class: 'error' }, 'Could not read that file. Save it as .xlsx or .csv and try again.')); return; }
+    if (!items.length) { out.append(h('p', { class: 'error' }, 'No events found. Check that the first row has a column called Event.')); return; }
+    const by = (k) => items.reduce((o, i) => { const v = i[k] || '(none)'; o[v] = (o[v] || 0) + 1; return o; }, {});
+    const undated = items.filter((i) => !i.event_date).length;
+    out.append(h('p', {}, h('b', `${items.length} events`), ' found. By ward: ' + Object.entries(by('ward')).map(([k, v]) => `${k} ${v}`).join(', ') + '.'),
+      undated ? h('p', { class: 'muted' }, `${undated} have no date. They are saved as “Date not recorded” so you can add the dates later.`) : null,
+      h('p', { class: 'muted' }, 'Event types are guessed from the name, for example Burial becomes Community and Rally becomes Rally. You can change any of them afterwards.'),
+      h('div', { class: 'table-wrap' }, tableOf(['Event', 'Ward', 'Type', 'Date'], items.slice(0, 8).map((i) => ({ cells: [i.title, i.ward || '—', label(i.event_type), i.event_date || 'Not recorded'] })))),
+      items.length > 8 ? h('p', { class: 'muted small' }, `Showing the first 8 of ${items.length}.`) : null);
+    go.disabled = false;
+  };
+  go.onclick = () => withBusy(go, async () => {
+    let added = 0, skipped = 0; const missing = new Set();
+    for (let i = 0; i < items.length; i += 500) {
+      const res = await rpc('import_event_records', { p_rows: items.slice(i, i + 500) }); const x = Array.isArray(res) ? res[0] : res; added += x.out_inserted; skipped += x.out_skipped; (x.out_unmatched || []).forEach((w) => missing.add(w));
+    }
+    dlg.close();
+    toast(`${added} events added${skipped ? `, ${skipped} skipped` : ''}.${missing.size ? ' Ward not found or outside your area: ' + [...missing].join(', ') + '.' : ''}`, missing.size ? 'error' : 'success'); render();
   });
 }
