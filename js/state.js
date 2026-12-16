@@ -15,13 +15,15 @@ export const ROLES = Object.keys(ROLE_LABEL);
 export const ACCESS_LABEL = { full: 'Full administrator', secretary: 'Secretary', communication: 'Communication team' };
 export const ACCESS_HELP = {
   full: 'Everything their area allows: applications, contacts, SMS and administrators.',
-  secretary: 'Reviews applications and keeps contacts and groups tidy. Cannot send SMS or manage administrators.',
+  secretary: 'Reviews applications and keeps contacts and groups tidy. At Party HQ, also keeps staff records and assets. Cannot send SMS or manage administrators.',
   communication: 'Manages contacts and groups, and sends or schedules SMS. Cannot see applications or manage administrators.',
 };
-const ALLOW = { review: ['full', 'secretary'], contacts: ['full', 'secretary', 'communication'], sms: ['full', 'communication'], manage_admins: ['full'] };
+const ALLOW = { review: ['full', 'secretary'], contacts: ['full', 'secretary', 'communication'], sms: ['full', 'communication'], records: ['full', 'secretary'], manage_admins: ['full'] };
 export const accessOf = (r) => r.access || 'full';
 /** Can the signed-in administrator do this? duty: review | contacts | sms | manage_admins */
 export const can = (duty) => !!state.user && state.profile?.account_status === 'active' && state.roles.some((r) => (ALLOW[duty] || []).includes(accessOf(r)));
+/** Party HQ staff records and assets: Full or Secretary access at Party HQ. Mirrors is_national_for('records') in SQL 017. */
+export const canRecords = () => isAdmin() && state.roles.some((r) => r.role === 'national_admin' && ALLOW.records.includes(accessOf(r)));
 export const roleName = (r) => ROLE_LABEL[r.role] + (accessOf(r) === 'full' ? '' : ` (${ACCESS_LABEL[accessOf(r)]})`);
 
 export const isAdmin = () => !!state.user && state.profile?.account_status === 'active' && state.roles.length > 0;
