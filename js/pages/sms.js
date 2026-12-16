@@ -157,7 +157,7 @@ function parseCSV(text) {
   const [hdr, ...rest] = rows.filter((r) => r.some((c) => c.trim()));
   return rest.map((r) => Object.fromEntries(hdr.map((k, i) => [k, r[i] ?? ''])));
 }
-async function readSheet(file) {
+export async function readSheet(file) {
   if (/\.csv$/i.test(file.name)) return parseCSV(await file.text());
   const XLSX = await import('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/+esm');
   const wb = XLSX.read(await file.arrayBuffer());
