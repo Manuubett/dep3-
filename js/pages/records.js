@@ -32,6 +32,22 @@ async function unitOptions(blankLabel) {
 const label = (v) => (v === 'agm' ? 'AGM' : humanize(v));
 const opt = (list) => list.map((v) => ({ value: v, label: label(v) }));
 
+
+/* A table with a search box and optional filter dropdowns, filtering on the page as you type. */
+function searchList({ headers, items, rowOf, haystack, onRowClick, filters = [], noun }) {
+  const q = h('input', { type: 'search', placeholder: `Search ${noun}`, 'aria-label': `Search ${noun}`, autocomplete: 'off', style: 'flex:1 1 220px;min-width:180px' });
+  const sels = filters.map((f) => ({ f, el: select([{ value: '', label: f.label }, ...[...new Set(items.map(f.get).filter(Boolean))].sort().map((o) => ({ value: o, label: f.show ? f.show(o) : o }))], '', { 'aria-label': f.label }) }));
+  const count = h('p', { class: 'muted small', 'aria-live': 'polite' }); const holder = h('div');
+  const draw = () => {
+    const t = q.value.trim().toLowerCase();
+    const rows = items.filter((i) => (!t || haystack(i).toLowerCase().includes(t)) && sels.every((x) => !x.el.value || x.f.get(i) === x.el.value));
+    count.textContent = t || sels.some((x) => x.el.value) ? `${rows.length} of ${items.length} ${noun}` : `${items.length} ${noun}`;
+    holder.replaceChildren(rows.length ? tableOf(headers, rows.map(rowOf), { onRowClick }) : h('p', { class: 'muted' }, 'Nothing matches. Clear the search or the filters.'));
+  };
+  q.oninput = draw; sels.forEach((x) => { x.el.onchange = draw; }); draw();
+  return card(null, h('div', { style: 'display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px' }, q, ...sels.map((x) => x.el)), count, holder);
+}
+
 /* ================================================================== event records */
 const EVENT_TYPES = ['meeting', 'rally', 'training', 'outreach', 'agm', 'other'];
 export async function eventsPage() {
@@ -50,9 +66,10 @@ export async function eventsPage() {
     save: (id, d) => rpc('save_event_record', { p_id: id, p_data: d }), done: () => render() });
   const add = h('button', { class: 'btn primary', type: 'button', onclick: () => form() }, 'Add event record');
   return h('div', pageHeader('Event records', 'Meetings, rallies, trainings and the AGM: when and where they were held, who came and what was agreed.', add),
-    data.length ? card(null, tableOf(['Date', 'Event', 'Type', 'Area', 'Attended', 'Status'], data.map((e) => ({
-      cells: [fmtDate(e.event_date), h('b', e.title), label(e.event_type), e.organizational_units?.unit_type === 'national' ? 'Party HQ' : e.organizational_units?.name || '', e.meeting_id && counts[e.meeting_id] != null ? `${counts[e.meeting_id]} (check-in)` : e.attendance_count ?? '—', badge(e.status)], raw: e })),
-    { onRowClick: (r) => form(r.raw) })) : emptyState('No event records yet', 'Add a record after each meeting or activity so the party keeps a history.', add));
+    data.length ? searchList({ noun: 'events', items: data, headers: ['Date', 'Event', 'Type', 'Area', 'Attended', 'Status'], onRowClick: (r) => form(r.raw),
+      haystack: (e) => [e.title, e.venue, e.event_type, label(e.event_type), e.organizational_units?.name, e.summary, e.actions, e.event_date].join(' '),
+      filters: [{ label: 'All types', get: (e) => e.event_type, show: label }, { label: 'All statuses', get: (e) => e.status, show: humanize }],
+      rowOf: (e) => ({ cells: [fmtDate(e.event_date), h('b', e.title), label(e.event_type), e.organizational_units?.unit_type === 'national' ? 'Party HQ' : e.organizational_units?.name || '', e.meeting_id && counts[e.meeting_id] != null ? `${counts[e.meeting_id]} (check-in)` : e.attendance_count ?? '—', badge(e.status)], raw: e }) }) : emptyState('No event records yet', 'Add a record after each meeting or activity so the party keeps a history.', add));
 }
 
 /* ================================================================== staff records (restricted) */
@@ -64,8 +81,11 @@ export async function staffPage() {
     save: (id, d) => rpc('save_staff_record', { p_id: id, p_data: d }), done: () => render() });
   const add = h('button', { class: 'btn primary', type: 'button', onclick: () => form() }, 'Add staff member');
   return h('div', pageHeader('Staff records', 'Restricted to Party HQ administrators. Opening a record is logged. Keep only names, roles and responsibilities here.', add),
-    list.length ? card(null, tableOf(['Name', 'Job title', 'Department', 'Status'], list.map((s) => ({ cells: [h('b', s.full_name), s.job_title, s.department || '—', badge(s.status)], id: s.id })),
-      { onRowClick: async (r) => { const rows = await rpc('view_staff_record', { p_id: r.id }); const rec = Array.isArray(rows) ? rows[0] : rows; if (rec) form(rec); } }))
+    list.length ? searchList({ noun: 'staff', items: list, headers: ['Name', 'Job title', 'Department', 'Status'],
+      haystack: (x) => [x.full_name, x.job_title, x.department].join(' '),
+      filters: [{ label: 'All statuses', get: (x) => x.status, show: humanize }, { label: 'All departments', get: (x) => x.department }],
+      rowOf: (x) => ({ cells: [h('b', x.full_name), x.job_title, x.department || '—', badge(x.status)], id: x.id }),
+      onRowClick: async (r) => { const rows = await rpc('view_staff_record', { p_id: r.id }); const rec = Array.isArray(rows) ? rows[0] : rows; if (rec) form(rec); } })
       : emptyState('No staff records yet', 'Add staff members when you are ready. Each record you open is written to the audit log.', add));
 }
 
@@ -83,9 +103,10 @@ export async function assetsPage() {
   const live = data.filter((a) => !['disposed', 'lost'].includes(a.status));
   return h('div', pageHeader('Assets and equipment', 'Computers, printers, phones, stock and other party property, with who holds each item.', imp, add),
     data.length ? [h('p', { class: 'muted' }, `${live.length} items in use or in store` + (live.some((a) => a.value_kes) ? `, worth ${money(live.reduce((s, a) => s + Number(a.value_kes || 0) * (a.quantity || 1), 0))} where a value is recorded.` : '. Add values to see their total worth.')),
-      card(null, tableOf(['Tag', 'Item', 'Department', 'Category', 'Qty', 'Held by', 'Condition', 'Status'], data.map((a) => ({
-        cells: [a.asset_tag, h('b', a.name), a.department || '—', humanize(a.category), String(a.quantity), a.holder_name || '—', humanize(a.condition), badge(a.status)], raw: a })),
-      { onRowClick: (r) => form(r.raw) }))]
+      searchList({ noun: 'items', items: data, headers: ['Tag', 'Item', 'Department', 'Category', 'Qty', 'Held by', 'Condition', 'Status'], onRowClick: (r) => form(r.raw),
+        haystack: (a) => [a.asset_tag, a.name, a.serial_number, a.department, a.category, a.holder_name, a.notes].join(' '),
+        filters: [{ label: 'All departments', get: (a) => a.department }, { label: 'All categories', get: (a) => a.category, show: humanize }, { label: 'All statuses', get: (a) => a.status, show: humanize }],
+        rowOf: (a) => ({ cells: [a.asset_tag, h('b', a.name), a.department || '—', humanize(a.category), String(a.quantity), a.holder_name || '—', humanize(a.condition), badge(a.status)], raw: a }) })]
       : emptyState('No assets recorded yet', 'Add items one by one, or import an Excel or CSV list with the columns Item, Quantity, Serial number and Department.', h('div', { class: 'actions' }, imp, add)));
 }
 
