@@ -1,6 +1,6 @@
 import { sb } from './supabase.js';
 import { DEMO } from './config.js';
-import { state, loadContext, refreshUnread, isAdmin, isNational, can, roleName } from './state.js';
+import { state, loadContext, refreshUnread, isAdmin, isNational, can, canRecords, roleName } from './state.js';
 import { route, setMount, start, navigate, render } from './router.js';
 import { h, icon } from './ui.js';
 import * as auth from './pages/auth.js';
@@ -32,7 +32,7 @@ function navLinks() {
     if (can('contacts')) items.push({ href: '/contacts', icon: 'book', label: 'Contacts' }, { href: '/meetings', icon: 'calendar', label: 'Meetings' });
     if (can('sms')) items.push({ href: '/sms/new', icon: 'send', label: 'Send SMS' }, { href: '/sms', icon: 'inbox', label: 'SMS history' });
     if (can('contacts')) items.push({ group: 'Records' }, { href: '/events', icon: 'calendar', label: 'Event records' });
-    if (isNational()) items.push({ href: '/staff', icon: 'users', label: 'Staff records' }, { href: '/assets', icon: 'inbox', label: 'Assets' });
+    if (canRecords()) items.push({ href: '/staff', icon: 'users', label: 'Staff records' }, { href: '/assets', icon: 'inbox', label: 'Assets' });
     if (isNational()) items.push({ group: 'Party' }, { href: '/structure', icon: 'tree', label: 'Party structure' }, { href: '/settings', icon: 'cog', label: 'Settings' }, { href: '/audit', icon: 'users', label: 'Audit log' }, { href: '/backup', icon: 'inbox', label: 'Backups' });
   }
   return items.filter((i) => !i.hide);
@@ -114,8 +114,8 @@ route('/settings', admin.settingsPage, nat);
 route('/audit', admin.auditPage, nat);
 route('/backup', backupPage, nat);
 route('/events', rec.eventsPage, con);
-route('/staff', rec.staffPage, nat);
-route('/assets', rec.assetsPage, nat);
+route('/staff', rec.staffPage, { access: 'records' });
+route('/assets', rec.assetsPage, { access: 'records' });
 
 sb.auth.onAuthStateChange((ev) => {
   if (ev === 'PASSWORD_RECOVERY') navigate('/reset-password');
