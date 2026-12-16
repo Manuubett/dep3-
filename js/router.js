@@ -1,4 +1,4 @@
-import { state, isAdmin, isNational, can } from './state.js';
+import { state, isAdmin, isNational, can, canRecords } from './state.js';
 import { spinner, errorPanel, emptyState, h } from './ui.js';
 
 const routes = [];
@@ -51,6 +51,7 @@ export async function render() {
   if (access === 'public' && redirectIfAuthed && state.user) return navigate('/', { replace: true });
   if ((access === 'admin' && !isAdmin()) || (access === 'national' && !isNational())) return navigate('/', { replace: true });
   if (['review', 'contacts', 'sms', 'manage_admins'].includes(access) && !can(access)) return navigate('/', { replace: true });
+  if (access === 'records' && !canRecords()) return navigate('/', { replace: true });
 
   const view = mountFn();
   view.replaceChildren(spinner());
