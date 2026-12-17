@@ -137,10 +137,11 @@ export const select = (options, value, attrs = {}) =>
     .map((o) => h('option', { value: o.value }, o.label)));
 export const kv = (pairs) => h('dl', { class: 'kv' }, pairs.filter(Boolean).map(([k, v]) => [h('dt', k), h('dd', v === undefined || v === null || v === '' ? '—' : v)]));
 export const tableOf = (headers, rows, { onRowClick } = {}) =>
-  h('div', { class: 'table-wrap' }, h('table',
+  h('div', { class: 'table-wrap' }, h('table', { class: 'stack' },
     h('thead', h('tr', headers.map((x) => h('th', { class: x.right ? 'right' : null }, x.label ?? x)))),
+    // data-label lets phones show each row as a small card: "Phone: 0712 ..."
     h('tbody', rows.map((r) => h('tr', { class: onRowClick ? 'click' : null, onclick: onRowClick ? () => onRowClick(r) : null },
-      r.cells.map((c) => h('td', c)))))));
+      r.cells.map((c, i) => h('td', { 'data-label': typeof headers[i] === 'string' ? headers[i] : (headers[i]?.label ?? '') }, c)))))));
 
 export function pager({ page, pageSize, total, onPage }) {
   const from = total ? (page - 1) * pageSize + 1 : 0;
