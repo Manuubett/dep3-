@@ -59,10 +59,10 @@ function buildShell() {
       navEl,
       h('div', { class: 'sidebar-foot' }, h('div', { class: 'who' }, state.profile?.full_name || state.user.email), h('div', { class: 'role' }, roleText),
         h('button', { class: 'btn light small', type: 'button', onclick: signOut }, icon('logout', 15), DEMO ? 'Switch user' : 'Sign out'))),
-    h('div', { class: 'main-col' },
+    h('div', { class: 'main-col', onclick: (e) => { if (shellEl.classList.contains('open') && !e.target.closest('.icon-btn')) shellEl.classList.remove('open'); } },
       h('div', { class: 'topbar' }, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Menu', onclick: () => shellEl.classList.toggle('open') }, icon('menu')), h('b', 'DEP Membership Portal')),
       view));
-  app.replaceChildren(DEMO ? h('div', { class: 'banner' }, 'Demo mode. All data is fake and lives in this browser tab only.') : null, shellEl);
+  app.replaceChildren(...[DEMO ? h('div', { class: 'banner' }, 'Demo mode. All data is fake and lives in this browser tab only.') : null, shellEl].filter(Boolean));
 }
 
 setMount(() => {
@@ -70,7 +70,7 @@ setMount(() => {
   if (want !== kind) {
     kind = want;
     if (state.user) buildShell();
-    else { view = h('main', { id: 'view', class: 'bare' }); navEl = null; app.replaceChildren(DEMO ? h('div', { class: 'banner' }, 'Demo mode. All data is fake and lives in this browser tab only.') : null, view); }
+    else { view = h('main', { id: 'view', class: 'bare' }); navEl = null; app.replaceChildren(...[DEMO ? h('div', { class: 'banner' }, 'Demo mode. All data is fake and lives in this browser tab only.') : null, view].filter(Boolean)); }
   }
   paintNav();
   if (state.user) refreshCounts();
