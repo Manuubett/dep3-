@@ -2,7 +2,7 @@ import { sb } from './supabase.js';
 import { DEMO } from './config.js';
 import { state, loadContext, refreshUnread, isAdmin, isNational, can, canRecords, roleName } from './state.js';
 import { route, setMount, start, navigate, render } from './router.js';
-import { h, icon } from './ui.js';
+import { h, icon, openModal } from './ui.js';
 import * as auth from './pages/auth.js';
 import * as member from './pages/member.js';
 import * as admin from './pages/admin.js';
@@ -49,6 +49,31 @@ function paintNav() {
       icon(i.icon), h('span', i.label), i.count ? h('span', { class: 'count', 'aria-label': i.count + ' waiting' }, i.count) : null))));
 }
 
+
+/* ---------- install as an app (PWA) ---------- */
+let installEvent = null;
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvent = e; });
+window.addEventListener('appinstalled', () => { installEvent = null; document.querySelectorAll('.install-btn').forEach((b) => b.remove()); });
+const isInstalled = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function installApp() {
+  if (installEvent) { installEvent.prompt(); installEvent.userChoice.finally(() => { installEvent = null; }); return; }
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  openModal({
+    title: 'Install the DEP app',
+    body: h('div', { class: 'stack' },
+      h('p', 'Put the portal on your home screen so it opens like any other app, with no searching in the browser.'),
+      ios
+        ? h('ol', h('li', 'Open this page in Safari.'), h('li', 'Tap the Share button (the square with an arrow).'), h('li', 'Choose "Add to Home Screen", then tap Add.'))
+        : h('ol', h('li', 'Open this page in Chrome.'), h('li', 'Tap the three dots at the top right.'), h('li', 'Choose "Install app" (or "Add to Home screen"), then tap Install.')),
+      h('p', { class: 'hint' }, 'It still asks you to sign in. Nothing about the party is saved on the phone except the page itself.')),
+    actions: [],
+  });
+}
+const installButton = () => (isInstalled() ? null : h('button', { class: 'btn light small install-btn', type: 'button', onclick: installApp }, 'Install app'));
+if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
 function buildShell() {
   navEl = h('nav', { class: 'nav', 'aria-label': 'Main' });
   const roleText = state.roles.length ? state.roles.map((r) => `${roleName(r)}${r.organizational_units ? ' · ' + r.organizational_units.name : ''}`).join(', ') : 'Member';
@@ -58,7 +83,7 @@ function buildShell() {
       h('div', { class: 'brand' }, h('div', { class: 'brand-mark' }, 'DEP'), h('div', { class: 'brand-name' }, 'Membership', h('br'), 'Portal')),
       navEl,
       h('div', { class: 'sidebar-foot' }, h('div', { class: 'who' }, state.profile?.full_name || state.user.email), h('div', { class: 'role' }, roleText),
-        h('button', { class: 'btn light small', type: 'button', onclick: signOut }, icon('logout', 15), DEMO ? 'Switch user' : 'Sign out'))),
+        h('div', { class: 'foot-actions' }, h('button', { class: 'btn light small', type: 'button', onclick: signOut }, icon('logout', 15), DEMO ? 'Switch user' : 'Sign out'), installButton()))),
     h('div', { class: 'main-col', onclick: (e) => { if (shellEl.classList.contains('open') && !e.target.closest('.icon-btn')) shellEl.classList.remove('open'); } },
       h('div', { class: 'topbar' }, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Menu', onclick: () => shellEl.classList.toggle('open') }, icon('menu')), h('b', 'DEP Membership Portal')),
       view));
