@@ -1,4 +1,3 @@
-
 import { sb } from './supabase.js';
 import { DEMO } from './config.js';
 import { state, loadContext, refreshUnread, isAdmin, isNational, can, canRecords, roleName } from './state.js';
@@ -80,7 +79,10 @@ function installApp() {
 }
 const installButton = () => (isInstalled() ? null : h('button', { class: 'btn light small install-btn', type: 'button', onclick: installApp }, 'Install app'));
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+  const hadWorker = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').catch(() => {});
+  // when a newer version of the app takes over, reload once so the person sees it straight away
+  if (hadWorker) navigator.serviceWorker.addEventListener('controllerchange', () => location.reload());
 }
 
 function buildShell() {
