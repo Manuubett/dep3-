@@ -2,7 +2,7 @@
 // Goal: the app opens from the home screen and still shows its shell with a weak signal.
 // It never stores data: only this site's own files (pages, styles, scripts, icons).
 // Anything on another host (Supabase, fonts, Excel reader) goes straight to the network.
-const CACHE = 'dep-portal-v1';
+const CACHE = 'dep-portal-v2';
 const SHELL = ['./', 'index.html', 'css/app.css', 'manifest.webmanifest', 'icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -18,7 +18,8 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
   e.respondWith(
-    fetch(req).then((res) => {
+    // cache: 'no-cache' makes the browser ask GitHub whether the file changed, so new uploads show up at once
+    fetch(req, { cache: 'no-cache' }).then((res) => {
       if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
       return res;
     }).catch(() => caches.match(req).then((hit) => hit || (req.mode === 'navigate' ? caches.match('index.html') : Response.error())))
