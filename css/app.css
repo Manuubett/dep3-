@@ -1,3 +1,4 @@
+
 :root {
   --bg: #f5f1e8; --surface: #fffdf8; --surface-2: #faf6ec; --ink: #17241d; --muted: #5d6b63;
   --line: #e2dccd; --brand: #0f4d3a; --brand-ink: #ffffff; --brand-soft: #e3efe8;
@@ -309,3 +310,5 @@ td input[type=checkbox] { width: 18px; height: 18px; cursor: pointer; }
   table.stack td:has(> input[type=checkbox]:only-child) + td { display: block; text-align: left; font-size: 1.02rem; padding: 0 40px 6px 0; }
   table.stack td:has(> input[type=checkbox]:only-child) + td::before { content: none; }
 }
+
+.foot-actions { display: flex; flex-wrap: wrap; gap: 8px; } .foot-actions .btn { margin-top: 10px; }
