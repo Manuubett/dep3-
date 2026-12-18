@@ -1,3 +1,4 @@
+
 import { sb } from './supabase.js';
 import { DEMO } from './config.js';
 import { state, loadContext, refreshUnread, isAdmin, isNational, can, canRecords, roleName } from './state.js';
@@ -57,15 +58,23 @@ window.addEventListener('appinstalled', () => { installEvent = null; document.qu
 const isInstalled = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 function installApp() {
   if (installEvent) { installEvent.prompt(); installEvent.userChoice.finally(() => { installEvent = null; }); return; }
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const ua = navigator.userAgent;
+  const ios = /iphone|ipad|ipod/i.test(ua);
+  const android = /android/i.test(ua);
+  const edge = /edg\//i.test(ua);
+  const steps = ios
+    ? ['Open this page in Safari.', 'Tap the Share button (the square with an arrow).', 'Choose "Add to Home Screen", then tap Add.']
+    : android
+      ? ['Open this page in Chrome.', 'Tap the three dots at the top right.', 'Choose "Install app" (or "Add to Home screen"), then tap Install.']
+      : edge
+        ? ['Click the three dots at the top right of Edge.', 'Choose Apps, then "Install this site as an app".', 'Click Install. Tick "Pin to taskbar" so it is always one click away.']
+        : ['Open this page in Chrome or Edge on your computer.', 'Click the install icon at the right end of the address bar (a small screen with a down arrow). Or open the three dots menu and choose "Cast, save and share", then "Install page as app".', 'Click Install. The DEP app then appears in the Start menu and can be pinned to the taskbar.'];
   openModal({
     title: 'Install the DEP app',
     body: h('div', { class: 'stack' },
-      h('p', 'Put the portal on your home screen so it opens like any other app, with no searching in the browser.'),
-      ios
-        ? h('ol', h('li', 'Open this page in Safari.'), h('li', 'Tap the Share button (the square with an arrow).'), h('li', 'Choose "Add to Home Screen", then tap Add.'))
-        : h('ol', h('li', 'Open this page in Chrome.'), h('li', 'Tap the three dots at the top right.'), h('li', 'Choose "Install app" (or "Add to Home screen"), then tap Install.')),
-      h('p', { class: 'hint' }, 'It still asks you to sign in. Nothing about the party is saved on the phone except the page itself.')),
+      h('p', 'Put the portal on your phone or computer so it opens like any other app, with no searching in the browser.'),
+      h('ol', steps.map((t) => h('li', t))),
+      h('p', { class: 'hint' }, 'It still asks you to sign in. Nothing about the party is saved on the device except the page itself.')),
     actions: [],
   });
 }
