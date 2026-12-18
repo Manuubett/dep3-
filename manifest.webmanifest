@@ -2,11 +2,11 @@
   "name": "DEP Membership Portal",
   "short_name": "DEP Portal",
   "description": "Devolution Empowerment Party: membership, contacts, SMS, meetings and records.",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "orientation": "portrait",
-  "background_color": "#f5f1e8",
+    "background_color": "#f5f1e8",
   "theme_color": "#0b3a2b",
   "icons": [
     { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
