@@ -71,11 +71,19 @@ export async function meetingPage({ params }) {
   qrSvg(url).then((svg) => { qrBox.innerHTML = svg; }).catch((e) => qrBox.replaceChildren(callout('warn', e.message)));
   const link = h('input', { readonly: true, value: url, onfocus: (e) => e.target.select(), 'aria-label': 'Check-in link' });
 
-  const poster = () => {
-    const w = window.open('', '_blank'); if (!w) { toast('Allow pop-ups to print the poster, or take a screenshot of the code.', 'error'); return; }
+  // The poster shows the QR code and a short notice, but never the web address.
+  const poster = (print) => {
+    const w = window.open('', '_blank'); if (!w) { toast('Allow pop-ups to open the poster, or take a screenshot of the code.', 'error'); return; }
     const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    w.document.write(`<!doctype html><meta charset="utf-8"><title>Check in</title><body style="font-family:system-ui,sans-serif;text-align:center;margin:40px"><h1 style="font-size:44px;margin:0 0 8px">${esc(m.name)}</h1><p style="font-size:22px;margin:0 0 24px">${esc(m.ward_name)} · ${esc(fmtDate(m.meeting_date))}</p><div style="width:min(80vw,520px);margin:0 auto">${qrBox.innerHTML}</div><p style="font-size:30px;margin:24px 0 6px"><b>Scan to check in</b></p><p style="font-size:16px;color:#444">Or type this address: ${esc(url)}</p></body>`);
-    w.document.close(); setTimeout(() => w.print(), 400);
+    w.document.write(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Check in</title>
+<style>@page{size:A4;margin:10mm}body{font-family:system-ui,sans-serif;text-align:center;margin:0;padding:18px;color:#111}h1{font-size:38px;margin:0 0 4px}.sub{font-size:20px;margin:0 0 14px;color:#333}.qr{width:min(70vw,60vh,420px);margin:0 auto}.scan{font-size:32px;margin:14px 0 10px}.note{max-width:720px;margin:0 auto;border:2px solid #0b3a2b;border-radius:14px;padding:12px 18px;text-align:left;font-size:18px;line-height:1.4}.note p{margin:0 0 8px}.note p:last-child{margin:0}.sw{color:#333}</style>
+<h1>${esc(m.name)}</h1><p class="sub">${esc(m.ward_name)} · ${esc(fmtDate(m.meeting_date))}</p>
+<div class="qr">${qrBox.innerHTML}</div><p class="scan"><b>Scan to check in / Changanua ili kujisajili</b></p>
+<div class="note"><p><b>We are testing our new party system.</b> If you are willing, scan the code with your phone camera and fill in the short form. Thank you for helping us test it.</p>
+<p><b>Airtel line recommended</b> if you have one. If not, a Safaricom line will also work.</p>
+<p class="sw"><b>Tunajaribu mfumo wetu mpya wa chama.</b> Ukipenda, changanua msimbo huu kwa kamera ya simu yako na ujaze fomu fupi. Asante kwa kutusaidia kuujaribu.</p>
+<p class="sw"><b>Laini ya Airtel inapendekezwa</b> ukiwa nayo. Kama huna, laini ya Safaricom pia inafaa.</p></div>`);
+    w.document.close(); if (print) setTimeout(() => w.print(), 500);
   };
 
   const toggle = h('button', { class: 'btn', type: 'button' }, open ? 'Close check-in' : 'Reopen check-in');
@@ -93,7 +101,7 @@ export async function meetingPage({ params }) {
     !open ? callout('warn', 'Check-in is closed. Nobody new can check in with the code.') : null,
     h('div', { class: 'grid-2' },
       card('Check-in code', h('div', { class: 'qr-wrap' }, qrBox), field('Link', link, 'Anyone with this link or code can check in while it is open.'),
-        h('div', { class: 'actions' }, h('button', { class: 'btn small', type: 'button', onclick: async (e) => { try { await navigator.clipboard.writeText(url); e.target.textContent = 'Copied'; } catch { link.select(); } } }, 'Copy link'), h('button', { class: 'btn small', type: 'button', onclick: poster }, 'Print poster'), h('button', { class: 'btn small', type: 'button', onclick: bookPrint }, 'Print visitor book'))),
+        h('div', { class: 'actions' }, h('button', { class: 'btn small', type: 'button', onclick: async (e) => { try { await navigator.clipboard.writeText(url); e.target.textContent = 'Copied'; } catch { link.select(); } } }, 'Copy link'), h('button', { class: 'btn small', type: 'button', onclick: () => poster(false) }, 'Show on screen'), h('button', { class: 'btn small', type: 'button', onclick: () => poster(true) }, 'Print poster'), h('button', { class: 'btn small', type: 'button', onclick: bookPrint }, 'Print visitor book'))),
       card('Who is here', count, countLabel, h('p', { class: 'hint' }, `Everyone who checks in joins the group “${m.group_name || m.group_key}”. When the meeting ends, use Send thank-you SMS.`))),
     card('Checked in', list));
 }
